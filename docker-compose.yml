@@ -1,0 +1,30 @@
+# docker compose up --build   →  dashboard http://localhost:8080 · RabbitMQ http://localhost:15672 · Aspire dashboard (traces/metrics) http://localhost:18888
+services:
+  api:
+    build: .
+    ports: ["8080:8080"]
+    environment:
+      Nasa__ApiKey: ${NASA_API_KEY:-DEMO_KEY}
+      Messaging__Transport: RabbitMq
+      Messaging__RabbitMq__Uri: amqp://guest:guest@rabbitmq:5672/
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://aspire:18889
+    volumes: ["swt-data:/data"]
+    depends_on:
+      rabbitmq: { condition: service_healthy }
+
+  rabbitmq:
+    image: rabbitmq:4-management
+    ports: ["5672:5672", "15672:15672"]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      retries: 10
+
+  aspire:
+    image: mcr.microsoft.com/dotnet/aspire-dashboard:latest
+    ports: ["18888:18888"]
+    environment:
+      ASPIRE_DASHBOARD_UNSECURED_ALLOW_ANONYMOUS: "true"
+
+volumes:
+  swt-data:

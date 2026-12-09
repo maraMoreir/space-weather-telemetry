@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/SpaceWeather.Api/SpaceWeather.Api.csproj" />
+    <Project Path="src/SpaceWeather.Application/SpaceWeather.Application.csproj" />
+    <Project Path="src/SpaceWeather.Domain/SpaceWeather.Domain.csproj" />
+    <Project Path="src/SpaceWeather.Infrastructure/SpaceWeather.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/SpaceWeather.Tests/SpaceWeather.Tests.csproj" />
+  </Folder>
+</Solution>

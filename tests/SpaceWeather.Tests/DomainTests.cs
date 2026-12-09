@@ -1,0 +1,192 @@
+using SpaceWeather.Domain.Events;
+using SpaceWeather.Domain.NearEarthObjects;
+using SpaceWeather.Domain.Risk;
+using SpaceWeather.Domain.SolarEvents;
+using SpaceWeather.Domain.ValueObjects;
+
+namespace SpaceWeather.Tests;
+
+public class ValueObjectTests
+{
+    [Theory]
+    [InlineData("X8.7", 'X', 8.7, true)]
+    [InlineData("M5.0", 'M', 5.0, true)]
+    [InlineData("M4.9", 'M', 4.9, false)]
+    [InlineData("c3.2", 'C', 3.2, false)]
+    [InlineData("X", 'X', 1.0, true)]
+    public void FlareClass_parses_and_classifies(string raw, char letter, double magnitude, bool strong)
+    {
+        var fc = FlareClass.Parse(raw);
+        Assert.Equal(letter, fc.Letter);
+        Assert.Equal(magnitude, fc.Magnitude, 3);
+        Assert.Equal(strong, fc.IsStrong);
+    }
+
+    [Fact]
+    public void FlareClass_flux_is_ordered_across_letters()
+    {
+        Assert.True(FlareClass.Parse("X1.0").PeakFluxWm2 > FlareClass.Parse("M9.9").PeakFluxWm2);
+        Assert.Equal(1e-4, FlareClass.Parse("X1.0").PeakFluxWm2, 10);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("Z1.0")]
+    [InlineData("Xabc")]
+    public void FlareClass_rejects_garbage(string raw) => Assert.False(FlareClass.TryParse(raw, out _));
+
+    [Theory]
+    [InlineData(4.67, 0)]
+    [InlineData(5.0, 1)]
+    [InlineData(7.67, 3)]
+    [InlineData(9.0, 5)]
+    public void KpIndex_maps_to_noaa_g_scale(double kp, int g) => Assert.Equal(g, new KpIndex(kp).GScale);
+
+    [Fact]
+    public void KpIndex_rejects_out_of_range() => Assert.Throws<ArgumentOutOfRangeException>(() => new KpIndex(9.5));
+
+    [Fact]
+    public void RiskLevel_is_ordered_and_parsable()
+    {
+        Assert.True(RiskLevel.Critical > RiskLevel.High);
+        Assert.Equal(RiskLevel.High, RiskLevel.Max(RiskLevel.Moderate, RiskLevel.High));
+        Assert.Equal(RiskLevel.Moderate, RiskLevel.Parse("moderate"));
+        Assert.Equal(RiskLevel.Critical, RiskLevel.Low.Escalate(5));
+    }
+
+    [Fact]
+    public void OrbitalApproach_converts_to_lunar_distances() =>
+        Assert.Equal(2.0, new OrbitalApproach(DateTime.UtcNow, 768_800, 10, false).MissDistanceLunar, 6);
+}
+
+public class RiskEngineTests
+{
+    private readonly SpaceWeatherRiskEngine _engine = new(RiskPolicy.Default);
+
+    internal static SolarFlare Flare(string cls, DateTime? at = null) => SolarFlare.Create(
+        new SolarFlareData($"FLR-{cls}-{Guid.NewGuid():N}", at ?? DateTime.UtcNow.AddHours(-5), null, null, FlareClass.Parse(cls), "S10W10", 14000, null, []), "h");
+
+    internal static CoronalMassEjection Cme(double speed, bool earth, double? kp = null, DateTime? at = null) => CoronalMassEjection.Create(
+        new CmeData($"CME-{Guid.NewGuid():N}", at ?? DateTime.UtcNow.AddHours(-4), speed, 40, 0, 0, "O", earth,
+            earth ? DateTime.UtcNow.AddHours(20) : null, kp is { } k ? new KpIndex(k) : null, null, null, null, null, []), "h");
+
+    internal static GeomagneticStorm Storm(double kp, DateTime? at = null) => GeomagneticStorm.Create(
+        new GeomagneticStormData($"GST-{Guid.NewGuid():N}", at ?? DateTime.UtcNow.AddHours(-2), [new KpReading(DateTime.UtcNow.AddHours(-2), kp, "NOAA")], null, []), "h");
+
+    internal static NearEarthObject Neo(double ld, double vel, bool pha, double diamMax = 50) => NearEarthObject.Create(
+        new NearEarthObjectData("3000001", "(2026 TEST)", null, 22, diamMax / 2, diamMax, pha, false,
+            new OrbitalApproach(DateTime.UtcNow.AddDays(1), ld * OrbitalApproach.KmPerLunarDistance, vel, pha)), "h");
+
+    [Theory]
+    [InlineData("C5.0", "Low")]
+    [InlineData("M2.0", "Low")]
+    [InlineData("M6.1", "Moderate")]
+    [InlineData("X1.1", "High")]
+    [InlineData("X12", "Critical")]
+    public void Flare_rules(string cls, string expected) => Assert.Equal(expected, _engine.Assess(Flare(cls)).Level.Name);
+
+    [Theory]
+    [InlineData(2500, false, null, "Moderate")]
+    [InlineData(600, false, null, "Low")]
+    [InlineData(600, true, null, "Moderate")]
+    [InlineData(1200, true, null, "High")]
+    [InlineData(900, true, 8.0, "Critical")]
+    [InlineData(2100, true, null, "Critical")]
+    public void Cme_rules(double speed, bool earth, double? kp, string expected) =>
+        Assert.Equal(expected, _engine.Assess(Cme(speed, earth, kp)).Level.Name);
+
+    [Theory]
+    [InlineData(4.0, "Low")]
+    [InlineData(5.33, "Moderate")]
+    [InlineData(6.67, "High")]
+    [InlineData(8.33, "Critical")]
+    public void Storm_rules(double kp, string expected) => Assert.Equal(expected, _engine.Assess(Storm(kp)).Level.Name);
+
+    [Theory]
+    [InlineData(0.4, 18, true, "Critical")]
+    [InlineData(0.4, 18, false, "High")]
+    [InlineData(0.4, 8, true, "High")]
+    [InlineData(0.8, 8, false, "Moderate")]
+    [InlineData(3.0, 8, true, "Moderate")]
+    [InlineData(30, 25, true, "Low")]
+    public void Neo_rules(double ld, double vel, bool pha, string expected) =>
+        Assert.Equal(expected, _engine.Assess(Neo(ld, vel, pha)).Level.Name);
+
+    [Fact]
+    public void Composite_strong_flare_plus_earth_cme_plus_high_kp_is_critical()
+    {
+        SolarEvent[] events = [Flare("X2.0"), Cme(1300, earth: true), Storm(7.33)];
+        var result = _engine.AssessSituation(events);
+        Assert.Equal(RiskLevel.Critical, result.Level);
+        Assert.Contains(result.Factors, f => f.StartsWith("RULE: strong flare + Earth-directed CME"));
+    }
+
+    [Fact]
+    public void Composite_strong_flare_plus_earth_cme_without_storm_is_high()
+    {
+        SolarEvent[] events = [Flare("M7.0"), Cme(900, earth: true)];
+        Assert.Equal(RiskLevel.High, _engine.AssessSituation(events).Level);
+    }
+
+    [Fact]
+    public void Composite_single_critical_flare_alone_is_capped_at_high()
+    {
+        var flare = Flare("X15");
+        flare.ApplyAssessment(_engine.Assess(flare));
+        Assert.Equal(RiskLevel.High, _engine.AssessSituation([flare]).Level);
+    }
+
+    [Fact]
+    public void Composite_quiet_sun_is_low() => Assert.Equal(RiskLevel.Low, _engine.AssessSituation([]).Level);
+}
+
+public class AggregateEventTests
+{
+    private readonly SpaceWeatherRiskEngine _engine = new(RiskPolicy.Default);
+
+    [Fact]
+    public void Escalation_to_critical_raises_CriticalSpaceWeatherDetected_once()
+    {
+        var cme = RiskEngineTests.Cme(2200, earth: true);
+        cme.ApplyAssessment(_engine.Assess(cme));
+        Assert.Contains(cme.DomainEvents, e => e is CriticalSpaceWeatherDetected);
+        cme.ClearDomainEvents();
+
+        cme.ApplyAssessment(_engine.Assess(cme)); // same level again
+        Assert.Empty(cme.DomainEvents);
+    }
+
+    [Fact]
+    public void Hazardous_approach_raised_only_on_upward_transition_to_high_or_more()
+    {
+        var neo = RiskEngineTests.Neo(0.3, 20, pha: true);
+        neo.ApplyAssessment(_engine.Assess(neo));
+        var evt = Assert.Single(neo.DomainEvents.OfType<HazardousApproachIdentified>());
+        Assert.Equal(RiskLevel.Critical, evt.Level);
+
+        neo.ClearDomainEvents();
+        neo.ApplyAssessment(new RiskAssessment(RiskLevel.High, ["downgrade"]));
+        Assert.Empty(neo.DomainEvents.OfType<HazardousApproachIdentified>());
+    }
+
+    [Fact]
+    public void Condition_raises_change_and_critical_events()
+    {
+        var c = SpaceWeatherCondition.CreateGlobal();
+        c.Apply(new RiskAssessment(RiskLevel.Critical, ["x"]));
+        Assert.Contains(c.DomainEvents, e => e is SpaceWeatherConditionChanged);
+        Assert.Contains(c.DomainEvents, e => e is CriticalSpaceWeatherDetected { Source: "Composite" });
+    }
+
+    [Fact]
+    public void Alert_acknowledge_is_idempotent()
+    {
+        var alert = SpaceWeather.Domain.Alerts.SpaceWeatherAlert.Raise(
+            SpaceWeather.Domain.Alerts.AlertCategory.SolarFlare, RiskLevel.High, "t", "m", "id", "test", [], DateTime.UtcNow);
+        alert.ClearDomainEvents();
+        alert.Acknowledge("ops");
+        alert.Acknowledge("someone-else");
+        Assert.Equal("ops", alert.AcknowledgedBy);
+        Assert.Single(alert.DomainEvents.OfType<SpaceWeatherAlertAcknowledged>());
+    }
+}
