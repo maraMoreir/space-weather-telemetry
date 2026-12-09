@@ -62,7 +62,7 @@ dotnet run --project src/SpaceWeather.Api # aplica as migrations no startup; Dev
 # abra http://localhost:5097
 ```
 
-No painel, o botão **ENTRAR** leva ao Keycloak de desenvolvimento (http://localhost:8081). Usuários de teste do realm `space-weather`:
+No painel, o botão **ENTRAR** leva ao Keycloak de desenvolvimento (http://localhost:8082). Usuários de teste do realm `space-weather`:
 
 | Usuário / senha | Papel | Pode |
 |---|---|---|
@@ -76,7 +76,7 @@ Sem Keycloak, dá para gerar um token de desenvolvimento com o próprio .NET:
 `dotnet user-jwts create --project src/SpaceWeather.Api --role operator --audience swt-api` (o token vai no header `Authorization: Bearer`).
 
 Segredos **nunca** ficam no código: em `appsettings.json` a chave da NASA, a senha do banco e o provedor de identidade são vazios.
-O ambiente Development traz apenas valores locais (DEMO_KEY, senha do Postgres local, Keycloak em localhost:8081).
+O ambiente Development traz apenas valores locais (DEMO_KEY, senha do Postgres local, Keycloak em localhost:8082).
 Em qualquer outro ambiente use variáveis de ambiente, user-secrets ou um cofre:
 
 ```bash

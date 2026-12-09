@@ -1,6 +1,6 @@
 # docker compose up --build
 #   dashboard  http://localhost:5080   (ENTRAR com operadora/operadora ou visitante/visitante, usuários de DEV do Keycloak)
-#   Keycloak   http://localhost:8081   (admin/admin, realm "space-weather" importado de deploy/keycloak)
+#   Keycloak   http://localhost:8082   (admin/admin, realm "space-weather" importado de deploy/keycloak)
 #   RabbitMQ   http://localhost:15672  (guest/guest)
 #   Aspire     http://localhost:18888  (traces e métricas OTLP)
 # Só a infraestrutura para rodar a API com `dotnet run`:  docker compose up -d postgres keycloak
@@ -13,12 +13,12 @@ services:
       Nasa__ApiKey: ${NASA_API_KEY:-DEMO_KEY}
       Messaging__Transport: RabbitMq
       Messaging__RabbitMq__Uri: amqp://guest:guest@rabbitmq:5672/
-      # The browser sees Keycloak at localhost:8081 (token issuer); the API reaches it inside the network at keycloak:8080.
+      # The browser sees Keycloak at localhost:8082 (token issuer); the API reaches it inside the network at keycloak:8080.
       Authentication__Schemes__Bearer__MetadataAddress: http://keycloak:8080/realms/space-weather/.well-known/openid-configuration
-      Authentication__Schemes__Bearer__ValidIssuers__0: http://localhost:8081/realms/space-weather
+      Authentication__Schemes__Bearer__ValidIssuers__0: http://localhost:8082/realms/space-weather
       Authentication__Schemes__Bearer__ValidAudiences__0: swt-api
       Authentication__Schemes__Bearer__RequireHttpsMetadata: "false"
-      Security__Dashboard__Authority: http://localhost:8081/realms/space-weather
+      Security__Dashboard__Authority: http://localhost:8082/realms/space-weather
       OTEL_EXPORTER_OTLP_ENDPOINT: http://aspire:18889
     depends_on:
       postgres: { condition: service_healthy }
@@ -31,9 +31,9 @@ services:
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
-      KC_HOSTNAME: http://localhost:8081
+      KC_HOSTNAME: http://localhost:8082
       KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
-    ports: ["8081:8080"]
+    ports: ["8082:8080"]
     volumes: ["./deploy/keycloak:/opt/keycloak/data/import:ro"]
 
   postgres:
