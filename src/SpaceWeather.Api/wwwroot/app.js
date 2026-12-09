@@ -186,56 +186,129 @@ function renderCmes() {
     : `<li class="empty">nenhuma CME na janela</li>`;
 }
 
-function renderNeos() {
-  const g = $("neo-radar");
-  g.innerHTML = "";
-  const R = 150, MAX_LD = 60;
-  const rad = (ld) => (R * Math.log10(1 + ld)) / Math.log10(1 + MAX_LD);
-  // sweep
-  const sweep = svg("g", { class: "sweep" }, g);
-  const grad = svg("defs", {}, g);
-  const lg = svg("linearGradient", { id: "sw", x1: 0, y1: 0, x2: 1, y2: 0 }, grad);
-  svg("stop", { offset: "0", "stop-color": "rgba(77,226,255,0)" }, lg);
-  svg("stop", { offset: "1", "stop-color": "rgba(77,226,255,.35)" }, lg);
-  svg("path", { d: `M0 0 L${R} 0 A${R} ${R} 0 0 0 ${R * Math.cos(-0.5)} ${R * Math.sin(-0.5)} Z`, fill: "url(#sw)" }, sweep);
-  // rings
-  [[0.5, ""], [1, "LUA 1 LD"], [5, "5 LD"], [20, "20 LD"], [MAX_LD, "60 LD"]].forEach(([ld, label]) => {
-    svg("circle", { r: rad(ld), fill: "none", stroke: ld === 1 ? "rgba(255,181,71,.5)" : "rgba(77,226,255,.18)", "stroke-dasharray": ld === 1 ? "none" : "3 5" }, g);
-    if (label) svg("text", { x: 4, y: -rad(ld) - 3, fill: ld === 1 ? "var(--amber)" : "var(--muted)", "font-size": 8, "font-family": "var(--mono)" }, g).textContent = label;
-  });
-  svg("line", { x1: -R, y1: 0, x2: R, y2: 0, stroke: "rgba(77,226,255,.08)" }, g);
-  svg("line", { x1: 0, y1: -R, x2: 0, y2: R, stroke: "rgba(77,226,255,.08)" }, g);
-  svg("circle", { r: 6, fill: "#2b7bff", style: "filter:drop-shadow(0 0 8px #4de2ff)" }, g);
+// ---------- NEO proximity chart ----------
+// Horizontal "proximity ruler": Earth on the left, distance grows to the right on a log scale with plain-language
+// reference marks (satellites, Moon). Dot colour = risk, dot size = asteroid size, dashed ring = PHA.
+const KM_PER_LD = 384400;
+const fmtInt = (n) => Math.round(n).toLocaleString("pt-BR");
+const fmtKm = (km) => (km >= 1e6 ? `${(km / 1e6).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} mi km` : `${fmtInt(km / 1000)} mil km`);
+const fmtSize = (n) => (n.estimatedDiameterMaxMeters ? `${fmtInt(n.estimatedDiameterMinMeters ?? n.estimatedDiameterMaxMeters)}–${fmtInt(n.estimatedDiameterMaxMeters)} m` : "—");
+const sizeHint = (m) => (!m ? "" : m < 25 ? "do tamanho de um ônibus ou menor" : m < 60 ? "do tamanho de um prédio" : m < 150 ? "do tamanho de um estádio" : "maior que um estádio");
+const whenText = (iso) => {
+  const h = (new Date(iso) - Date.now()) / 3.6e6;
+  if (h < 0) return `passou há ${Math.abs(h) < 24 ? Math.round(-h) + " h" : Math.round(-h / 24) + " d"}`;
+  return h < 24 ? `em ${Math.max(1, Math.round(h))} h` : `em ${(h / 24).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} dias`;
+};
+const moonCompare = (ld) => (ld < 1 ? `${fmtInt(ld * 100)}% da distância da Lua` : `${ld.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}× a distância da Lua`);
+const RISK_PT = { Low: "Baixo", Moderate: "Moderado", High: "Alto", Critical: "Crítico" };
 
-  const upcoming = [...state.neos.values()]
+function upcomingNeos() {
+  return [...state.neos.values()]
     .filter((n) => new Date(n.approachTimeUtc) > Date.now() - 864e5)
-    .sort((a, b) => sev(b.risk) - sev(a.risk) || a.missDistanceLunar - b.missDistanceLunar);
-
-  upcoming.forEach((n) => {
-    const a = (hash(n.externalId) % 3600) / 10 * (Math.PI / 180);
-    const r = rad(Math.min(n.missDistanceLunar, MAX_LD));
-    const size = 2 + Math.min(5, Math.log10(1 + (n.estimatedDiameterMaxMeters ?? 10)) * 1.4);
-    const b = svg("g", { class: "blip", "data-risk": n.risk, transform: `translate(${(r * Math.cos(a)).toFixed(1)} ${(r * Math.sin(a)).toFixed(1)})` }, g);
-    if (sev(n.risk) >= 2) svg("circle", { class: "halo", r: size }, b);
-    svg("circle", { class: "core", r: size }, b);
-    svg("title", {}, b).textContent = `${n.name} · ${n.missDistanceLunar.toFixed(2)} LD · ${n.relativeVelocityKmS.toFixed(1)} km/s`;
-    b.addEventListener("mouseenter", () => { state.highlightNeo = n.id; renderNeoTable(upcoming); });
-    b.addEventListener("mouseleave", () => { state.highlightNeo = null; renderNeoTable(upcoming); });
-  });
-  renderNeoTable(upcoming);
+    .sort((a, b) => a.missDistanceLunar - b.missDistanceLunar);
 }
 
-function renderNeoTable(upcoming) {
-  $("neo-rows").innerHTML = upcoming.length
-    ? upcoming.slice(0, 14).map((n) => `
+function renderNeos() {
+  const g = $("neo-chart");
+  g.innerHTML = "";
+  const W = 760, L = 70, Rpad = 20, AXIS_Y = 196, TOP = 24;
+  const MIN_LD = 0.02, MAX_LD = 80;
+  const x = (ld) => L + (Math.log10(Math.min(Math.max(ld, MIN_LD), MAX_LD) / MIN_LD) / Math.log10(MAX_LD / MIN_LD)) * (W - L - Rpad);
+
+  // "closer than the Moon" zone
+  svg("rect", { x: L, y: TOP - 8, width: x(1) - L, height: AXIS_Y - TOP + 8, fill: "rgba(255,181,71,.05)" }, g);
+  svg("text", { x: (L + x(1)) / 2, y: TOP - 12, "text-anchor": "middle", fill: "var(--amber)", "font-size": 10, "font-family": "var(--mono)", "letter-spacing": ".12em" }, g).textContent = "MAIS PERTO QUE A LUA";
+  svg("text", { x: (x(1) + W - Rpad) / 2, y: TOP - 12, "text-anchor": "middle", fill: "var(--muted)", "font-size": 10, "font-family": "var(--mono)", "letter-spacing": ".12em" }, g).textContent = "MAIS LONGE QUE A LUA";
+
+  // Earth
+  svg("circle", { cx: 30, cy: AXIS_Y - 70, r: 16, fill: "#1f6fff", style: "filter:drop-shadow(0 0 10px #4de2ff)" }, g);
+  svg("path", { d: "M18 118 q8 -6 14 0 t12 2", stroke: "#5dffa0", "stroke-width": 3, fill: "none", opacity: .7 }, g);
+  svg("text", { x: 30, y: AXIS_Y - 42, "text-anchor": "middle", fill: "var(--text)", "font-size": 11, "font-family": "var(--mono)" }, g).textContent = "TERRA";
+
+  // axis + reference marks in plain language
+  svg("line", { x1: L, y1: AXIS_Y, x2: W - Rpad, y2: AXIS_Y, stroke: "rgba(77,226,255,.35)" }, g);
+  const refs = [
+    [0.094, "satélites GPS/TV", "36 mil km", "var(--muted)"],
+    [1, "LUA", "384 mil km", "var(--amber)"],
+    [10, "10× Lua", "3,8 mi km", "var(--muted)"],
+    [50, "50× Lua", "19 mi km", "var(--muted)"],
+  ];
+  for (const [ld, label, km, color] of refs) {
+    const xx = x(ld);
+    svg("line", { x1: xx, y1: TOP - 4, x2: xx, y2: AXIS_Y + 4, stroke: color, "stroke-width": ld === 1 ? 1.5 : 1, "stroke-dasharray": ld === 1 ? "none" : "3 4", opacity: ld === 1 ? 0.9 : 0.5 }, g);
+    svg("text", { x: xx, y: AXIS_Y + 17, "text-anchor": "middle", fill: color, "font-size": 10, "font-family": "var(--mono)" }, g).textContent = label;
+    svg("text", { x: xx, y: AXIS_Y + 30, "text-anchor": "middle", fill: "var(--muted)", "font-size": 9, "font-family": "var(--mono)" }, g).textContent = km;
+  }
+  svg("circle", { cx: x(1), cy: TOP + 6, r: 6, fill: "#d9d4c7", opacity: 0.9 }, g);
+
+  const neos = upcomingNeos();
+  if (!neos.length) {
+    svg("text", { x: W / 2, y: AXIS_Y / 2 + 10, "text-anchor": "middle", fill: "var(--muted)", "font-size": 12, "font-family": "var(--mono)" }, g).textContent = "nenhuma aproximação nos próximos dias";
+    renderNeoTable(neos);
+    return;
+  }
+
+  // place dots in lanes so nearby ones don't overlap
+  const lanes = [AXIS_Y - 22, AXIS_Y - 52, AXIS_Y - 82, AXIS_Y - 112, AXIS_Y - 142];
+  const lastX = lanes.map(() => -Infinity);
+  const tip = $("neo-tip");
+  neos.forEach((n) => {
+    const cx = x(n.missDistanceLunar);
+    const r = 3 + Math.min(7, Math.log10(1 + (n.estimatedDiameterMaxMeters ?? 10)) * 2);
+    const labelled = sev(n.risk) >= 1 || n.missDistanceLunar < 1;
+    // lastX holds the right edge (dot + label) already used in each lane
+    let lane = lastX.findIndex((edge) => cx - r - 4 > edge);
+    if (lane < 0) lane = lastX.indexOf(Math.min(...lastX));
+    lastX[lane] = cx + r + (labelled ? 10 + n.name.replace(/[()]/g, "").length * 6.4 : 4);
+    const cy = lanes[lane];
+    const dot = svg("g", { class: `neo-dot ${state.highlightNeo === n.id ? "hl" : ""}`, "data-risk": n.risk, tabindex: 0 }, g);
+    svg("line", { x1: cx, y1: cy + r, x2: cx, y2: AXIS_Y, stroke: "var(--sev)", opacity: 0.25 }, dot);
+    if (sev(n.risk) >= 2) svg("circle", { class: "halo", cx, cy, r }, dot);
+    if (n.isPotentiallyHazardous) svg("circle", { class: "pha", cx, cy, r: r + 4 }, dot);
+    svg("circle", { class: "core", cx, cy, r }, dot);
+    if (labelled)
+      svg("text", { x: cx + r + 6, y: cy + 3 }, dot).textContent = n.name.replace(/[()]/g, "");
+
+    const show = (ev) => {
+      state.highlightNeo = n.id;
+      renderNeoTable(neos);
+      tip.dataset.risk = n.risk;
+      tip.innerHTML = `<b>${esc(n.name)}</b><br>
+        Passa a <b>${esc(fmtKm(n.missDistanceKm))}</b> da Terra (${esc(moonCompare(n.missDistanceLunar))})<br>
+        Quando: ${esc(whenText(n.approachTimeUtc))} · ${esc(fmtTime(n.approachTimeUtc))}<br>
+        Velocidade: ${esc(n.relativeVelocityKmS.toLocaleString("pt-BR", { maximumFractionDigits: 1 }))} km/s (${esc(fmtInt(n.relativeVelocityKmS * 3600))} km/h)<br>
+        Tamanho estimado: ${esc(fmtSize(n))} ${n.estimatedDiameterMaxMeters ? "· " + esc(sizeHint(n.estimatedDiameterMaxMeters)) : ""}<br>
+        ${n.isPotentiallyHazardous ? "Classificado pela NASA como <b>potencialmente perigoso</b> (órbita e tamanho, não risco de impacto agora)<br>" : ""}
+        Risco no painel: <b>${esc(RISK_PT[n.risk] ?? n.risk)}</b>`;
+      const box = g.closest(".panel").getBoundingClientRect();
+      const px = (ev.clientX ?? box.left + 40) - box.left + 14, py = (ev.clientY ?? box.top + 80) - box.top + 14;
+      tip.style.left = `${Math.min(px, box.width - 330)}px`;
+      tip.style.top = `${py}px`;
+      tip.hidden = false;
+    };
+    const hide = () => { state.highlightNeo = null; tip.hidden = true; renderNeoTable(neos); };
+    dot.addEventListener("mousemove", show);
+    dot.addEventListener("focus", show);
+    dot.addEventListener("mouseleave", hide);
+    dot.addEventListener("blur", hide);
+  });
+  renderNeoTable(neos);
+}
+
+function renderNeoTable(neos) {
+  const rows = [...neos].sort((a, b) => sev(b.risk) - sev(a.risk) || a.missDistanceLunar - b.missDistanceLunar).slice(0, 12);
+  $("neo-rows").innerHTML = rows.length
+    ? rows.map((n) => `
       <tr class="${n.isPotentiallyHazardous ? "pha" : ""} ${state.highlightNeo === n.id ? "hl" : ""}" data-risk="${esc(n.risk)}">
         <td>${n.nasaJplUrl ? `<a href="${esc(n.nasaJplUrl)}" target="_blank" rel="noopener">${esc(n.name)}</a>` : esc(n.name)}</td>
-        <td>${n.missDistanceLunar.toFixed(2)}</td>
-        <td>${n.relativeVelocityKmS.toFixed(1)}</td>
-        <td>${tminus(n.approachTimeUtc)}</td>
-        <td><span class="pill">${esc(n.risk)}</span></td>
+        <td>${esc(fmtKm(n.missDistanceKm))}</td>
+        <td class="${n.missDistanceLunar < 1 ? "closer" : ""}">${esc(moonCompare(n.missDistanceLunar))}</td>
+        <td>${esc(fmtInt(n.relativeVelocityKmS * 3600))} km/h</td>
+        <td>${esc(fmtSize(n))}</td>
+        <td>${esc(whenText(n.approachTimeUtc))}</td>
+        <td><span class="pill">${esc(RISK_PT[n.risk] ?? n.risk)}</span></td>
       </tr>`).join("")
-    : `<tr><td colspan="5" class="empty">sem aproximações na janela</td></tr>`;
+    : `<tr><td colspan="7" class="empty">sem aproximações na janela</td></tr>`;
 }
 
 function alertHtml(a, isNew = false) {

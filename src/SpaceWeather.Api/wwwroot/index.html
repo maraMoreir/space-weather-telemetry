@@ -79,14 +79,24 @@
     </section>
 
     <section class="panel neo">
-      <div class="panel-head"><span class="tag">05</span><h2>Radar de objetos próximos</h2><span class="hint">NeoWs · raio log em distâncias lunares</span></div>
-      <div class="neo-body">
-        <svg id="neo-radar" viewBox="-160 -160 320 320" role="img" aria-label="Radar de NEOs"></svg>
-        <table class="neo-table mono">
-          <thead><tr><th>Objeto</th><th>LD</th><th>km/s</th><th>T-</th><th>Risco</th></tr></thead>
-          <tbody id="neo-rows"></tbody>
-        </table>
+      <div class="panel-head"><span class="tag">05</span><h2>Asteroides passando perto da Terra</h2><span class="hint">NeoWs · próximos 7 dias</span></div>
+      <p class="neo-explain">Cada ponto é um asteroide. <b>Quanto mais à esquerda, mais perto da Terra</b> ele vai passar.
+        A linha amarela é a distância até a <b>Lua</b> (384 mil km): o que fica antes dela passa mais perto que a Lua.
+        Passe o mouse num ponto para ver os detalhes. Proximidade não significa impacto.</p>
+      <svg id="neo-chart" viewBox="0 0 760 240" role="img" aria-label="Distância de passagem dos asteroides em relação à Terra e à Lua"></svg>
+      <div class="neo-legend mono">
+        <span><i class="sw" data-risk="Low"></i>Baixo</span>
+        <span><i class="sw" data-risk="Moderate"></i>Moderado</span>
+        <span><i class="sw" data-risk="High"></i>Alto</span>
+        <span><i class="sw" data-risk="Critical"></i>Crítico</span>
+        <span><i class="sw ring"></i>Potencialmente perigoso (PHA)</span>
+        <span><i class="sw small"></i><i class="sw big"></i>Tamanho do ponto = tamanho do asteroide</span>
       </div>
+      <div id="neo-tip" class="neo-tip mono" hidden></div>
+      <table class="neo-table mono">
+        <thead><tr><th>Asteroide</th><th>Distância</th><th>Comparado à Lua</th><th>Velocidade</th><th>Tamanho</th><th>Quando</th><th>Risco</th></tr></thead>
+        <tbody id="neo-rows"></tbody>
+      </table>
     </section>
 
     <aside class="panel alerts">

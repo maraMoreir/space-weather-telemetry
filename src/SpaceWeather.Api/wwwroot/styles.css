@@ -128,20 +128,33 @@ body {
 .earth { color: var(--critical); letter-spacing: .1em; }
 
 /* ---------- neo ---------- */
-.neo-body { display: grid; grid-template-columns: minmax(260px, 340px) 1fr; gap: 16px; align-items: start; }
-@media (max-width: 1000px) { .neo-body { grid-template-columns: 1fr; } }
-#neo-radar { width: 100%; aspect-ratio: 1; }
-.sweep { transform-origin: 0 0; animation: spin 6s linear infinite; }
-.blip { cursor: pointer; }
-.blip circle.core { fill: var(--sev); filter: drop-shadow(0 0 4px var(--sev)); }
-.blip circle.halo { fill: none; stroke: var(--sev); opacity: .6; animation: ping 2.4s ease-out infinite; transform-box: fill-box; transform-origin: center; }
+.neo { position: relative; }
+.neo-explain { margin: -4px 0 10px; font-size: 13px; line-height: 1.5; color: var(--muted); max-width: 900px; }
+.neo-explain b { color: var(--text); font-weight: 600; }
+#neo-chart { width: 100%; height: auto; display: block; }
+.neo-dot { cursor: pointer; }
+.neo-dot circle.core { fill: var(--sev); filter: drop-shadow(0 0 5px var(--sev)); transition: r .2s; }
+.neo-dot circle.pha { fill: none; stroke: var(--critical); stroke-width: 1.5; stroke-dasharray: 3 2; }
+.neo-dot circle.halo { fill: none; stroke: var(--sev); opacity: .6; animation: ping 2.4s ease-out infinite; transform-box: fill-box; transform-origin: center; }
+.neo-dot text { fill: var(--text); font-family: var(--mono); font-size: 10px; }
+.neo-dot.hl circle.core, .neo-dot:hover circle.core { stroke: #fff; stroke-width: 2; }
+.neo-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 11px; color: var(--muted); margin: 6px 0 12px; align-items: center; }
+.neo-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--sev); box-shadow: 0 0 6px var(--sev); }
+.sw.ring { background: transparent; border: 1.5px dashed var(--critical); box-shadow: none; }
+.sw.small { width: 5px; height: 5px; background: var(--muted); box-shadow: none; }
+.sw.big { width: 12px; height: 12px; background: var(--muted); box-shadow: none; margin-left: -2px; }
+.neo-tip { position: absolute; z-index: 5; pointer-events: none; background: rgba(4,6,12,.96); border: 1px solid var(--sev, var(--cyan)); padding: 10px 12px; font-size: 12px; line-height: 1.55; max-width: 320px; box-shadow: 0 0 18px rgba(0,0,0,.6); }
+.neo-tip b { color: var(--sev, var(--cyan)); font-size: 13px; }
 .neo-table { width: 100%; border-collapse: collapse; font-size: 12px; }
-.neo-table th { text-align: left; font-weight: 400; color: var(--muted); font-size: 10px; letter-spacing: .16em; text-transform: uppercase; padding: 4px 6px; border-bottom: 1px solid var(--panel-edge); }
+.neo-table th { text-align: left; font-weight: 400; color: var(--muted); font-size: 10px; letter-spacing: .12em; text-transform: uppercase; padding: 4px 6px; border-bottom: 1px solid var(--panel-edge); }
 .neo-table td { padding: 5px 6px; border-bottom: 1px dashed rgba(77,226,255,.08); white-space: nowrap; }
+.neo-table td.closer { color: var(--amber); }
 .neo-table tr.pha td:first-child::after { content: " PHA"; color: var(--critical); font-size: 9px; vertical-align: super; }
 .neo-table a { color: var(--text); text-decoration: none; }
 .neo-table a:hover { color: var(--cyan); }
 .neo-table tr.hl td { background: rgba(77,226,255,.08); }
+@media (max-width: 760px) { .neo-table th:nth-child(5), .neo-table td:nth-child(5), .neo-table th:nth-child(2), .neo-table td:nth-child(2) { display: none; } }
 
 /* ---------- alerts ---------- */
 .alerts { display: flex; flex-direction: column; }
