@@ -1,24 +1,40 @@
 # docker compose up --build
-#   dashboard  http://localhost:8080   (ACK usa a chave definida em OPERATOR_API_KEY; sem ela o ACK fica desativado)
+#   dashboard  http://localhost:5080   (ENTRAR com operadora/operadora ou visitante/visitante, usuários de DEV do Keycloak)
+#   Keycloak   http://localhost:8081   (admin/admin, realm "space-weather" importado de deploy/keycloak)
 #   RabbitMQ   http://localhost:15672  (guest/guest)
 #   Aspire     http://localhost:18888  (traces e métricas OTLP)
-# Escale a API com: docker compose up --build --scale api=2  (remova o mapeamento fixo de porta antes)
+# Só a infraestrutura para rodar a API com `dotnet run`:  docker compose up -d postgres keycloak
 services:
   api:
     build: .
-    ports: ["8080:8080"]
+    ports: ["5080:8080"]
     environment:
       ConnectionStrings__SpaceWeather: Host=postgres;Port=5432;Database=spaceweather;Username=spaceweather;Password=${POSTGRES_PASSWORD:-spaceweather}
       Nasa__ApiKey: ${NASA_API_KEY:-DEMO_KEY}
       Messaging__Transport: RabbitMq
       Messaging__RabbitMq__Uri: amqp://guest:guest@rabbitmq:5672/
-      Security__ApiKeys__0__Name: operator
-      Security__ApiKeys__0__Key: ${OPERATOR_API_KEY:-}   # vazio = ninguém pode dar ACK
-      Security__ApiKeys__0__Roles__0: operator
+      # The browser sees Keycloak at localhost:8081 (token issuer); the API reaches it inside the network at keycloak:8080.
+      Authentication__Schemes__Bearer__MetadataAddress: http://keycloak:8080/realms/space-weather/.well-known/openid-configuration
+      Authentication__Schemes__Bearer__ValidIssuers__0: http://localhost:8081/realms/space-weather
+      Authentication__Schemes__Bearer__ValidAudiences__0: swt-api
+      Authentication__Schemes__Bearer__RequireHttpsMetadata: "false"
+      Security__Dashboard__Authority: http://localhost:8081/realms/space-weather
       OTEL_EXPORTER_OTLP_ENDPOINT: http://aspire:18889
     depends_on:
       postgres: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
+      keycloak: { condition: service_started }
+
+  keycloak:
+    image: keycloak/keycloak:26.4
+    command: ["start-dev", "--import-realm", "--http-port=8080"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
+      KC_HOSTNAME: http://localhost:8081
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+    ports: ["8081:8080"]
+    volumes: ["./deploy/keycloak:/opt/keycloak/data/import:ro"]
 
   postgres:
     image: postgres:17

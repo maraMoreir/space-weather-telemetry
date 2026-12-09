@@ -1,8 +1,10 @@
 // Space Weather Telemetry — real-time dashboard.
 // Initial state comes from the REST API once; afterwards only SignalR deltas are applied (no polling, never calls NASA directly).
 
-const API = "/api/v1";
-const HUB = "/hubs/space-weather";
+// When the dashboard is served from a CDN/other domain, <meta name="swt-api-base"> points to the API (CORS must allow this origin).
+const API_BASE = (document.querySelector('meta[name="swt-api-base"]')?.content || "").replace(/\/$/, "");
+const API = `${API_BASE}/api/v1`;
+const HUB = `${API_BASE}/hubs/space-weather`;
 const LEVELS = ["Low", "Moderate", "High", "Critical"];
 const SVGNS = "http://www.w3.org/2000/svg";
 
@@ -41,9 +43,58 @@ const svg = (tag, attrs = {}, parent) => {
   parent?.appendChild(el);
   return el;
 };
-// API key (viewer/operator) kept only for this browser tab.
-const apiKey = () => sessionStorage.getItem("swt-api-key") || "";
-const authHeaders = () => (apiKey() ? { "X-Api-Key": apiKey() } : {});
+// ---------- auth (OIDC Authorization Code + PKCE via oidc-client-ts; tokens kept in sessionStorage) ----------
+const auth = { manager: null, user: null };
+const accessToken = () => (auth.user && !auth.user.expired ? auth.user.access_token : "");
+const authHeaders = () => (accessToken() ? { Authorization: `Bearer ${accessToken()}` } : {});
+const tokenRoles = () => {
+  try {
+    const p = JSON.parse(atob(accessToken().split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+    return [...new Set([...(p.roles ?? []), ...(p.realm_access?.roles ?? [])])];
+  } catch { return []; }
+};
+
+async function initAuth() {
+  const cfg = await (await fetch(`${API}/client-config`)).json();
+  const a = cfg.auth ?? {};
+  if (!a.authority) { renderAuth(); return; }
+  const here = location.origin + location.pathname;
+  auth.manager = new oidc.UserManager({
+    authority: a.authority,
+    client_id: a.clientId,
+    scope: a.scope,
+    redirect_uri: here,
+    post_logout_redirect_uri: here,
+    response_type: "code",
+    userStore: new oidc.WebStorageStateStore({ store: sessionStorage }),
+  });
+  const qs = new URLSearchParams(location.search);
+  if (qs.has("code") && qs.has("state")) {
+    try { auth.user = await auth.manager.signinRedirectCallback(); }
+    catch (e) { console.warn("signin callback failed", e); }
+    history.replaceState({}, "", here);
+  }
+  auth.user = auth.user ?? (await auth.manager.getUser());
+  if (auth.user?.expired) auth.user = null;
+  renderAuth();
+  if (!auth.user && a.requireAuthForRead) await auth.manager.signinRedirect();
+}
+
+function renderAuth() {
+  const btn = $("auth-btn");
+  if (!auth.manager) { $("auth-user").textContent = "login desativado"; btn.hidden = true; return; }
+  btn.hidden = false;
+  if (auth.user) {
+    const roles = tokenRoles().filter((r) => r === "operator" || r === "viewer");
+    $("auth-user").textContent = `${auth.user.profile?.preferred_username ?? "usuário"}${roles.length ? " · " + roles.join("/") : ""}`;
+    btn.textContent = "SAIR";
+    btn.onclick = () => auth.manager.signoutRedirect();
+  } else {
+    $("auth-user").textContent = "anônimo";
+    btn.textContent = "ENTRAR";
+    btn.onclick = () => auth.manager.signinRedirect();
+  }
+}
 
 async function getJson(url) {
   const r = await fetch(url, { headers: { Accept: "application/json", ...authHeaders() } });
@@ -358,7 +409,7 @@ function toast(alert) {
 
 // ---------- real-time ----------
 const conn = new signalR.HubConnectionBuilder()
-  .withUrl(HUB, { accessTokenFactory: () => apiKey() })
+  .withUrl(HUB, { accessTokenFactory: () => accessToken(), withCredentials: false })
   .withAutomaticReconnect([0, 2000, 5000, 10000, 30000])
   .configureLogging(signalR.LogLevel.Warning)
   .build();
@@ -417,8 +468,7 @@ $("alert-feed").addEventListener("click", async (ev) => {
     const r = await fetch(`${API}/alerts/${id}/acknowledge`, { method: "POST", headers: authHeaders() });
     if (r.status === 401 || r.status === 403) {
       ev.target.disabled = false;
-      toast({ level: "High", category: "ACESSO", title: "ACK exige uma chave com papel operator (campo CHAVE no topo)." });
-      $("api-key").focus();
+      toast({ level: "High", category: "ACESSO", title: r.status === 401 ? "Entre (botão ENTRAR) com um usuário operador para reconhecer alertas." : "Seu usuário não tem o papel operator." });
     } else if (!r.ok) ev.target.disabled = false;
   } catch { ev.target.disabled = false; }
 });
@@ -427,14 +477,6 @@ $("critical-only").addEventListener("change", async (ev) => {
   if (conn.state !== signalR.HubConnectionState.Connected) return;
   if (ev.target.checked) { await conn.invoke("Subscribe", "critical-alerts"); await conn.invoke("Unsubscribe", "all-telemetry"); log("modo somente críticos"); }
   else { await conn.invoke("Subscribe", "all-telemetry"); await conn.invoke("Unsubscribe", "critical-alerts"); await loadSnapshot(); log("telemetria completa"); }
-});
-
-$("api-key").value = apiKey();
-$("api-key").addEventListener("change", async (ev) => {
-  sessionStorage.setItem("swt-api-key", ev.target.value.trim());
-  log("chave atualizada · reconectando");
-  await conn.stop();
-  await boot();
 });
 
 // ---------- chrome ----------
@@ -464,7 +506,8 @@ setInterval(() => { renderUplink(); renderCmes(); }, 30000); // re-render relati
 
 // ---------- boot ----------
 async function boot() {
-  try { await loadSnapshot(); } catch (e) { log(`falha ao carregar snapshot: ${esc(e.message)}${/401/.test(e.message) ? " · informe a CHAVE" : ""}`); }
+  try { await initAuth(); } catch (e) { log(`login indisponível: ${esc(e.message)}`); renderAuth(); }
+  try { await loadSnapshot(); } catch (e) { log(`falha ao carregar snapshot: ${esc(e.message)}${/401|403/.test(e.message) ? " · faça login" : ""}`); }
   try { await conn.start(); setLink("connected", "LINK ATIVO"); log("SignalR conectado · grupo all-telemetry"); }
   catch (e) { setLink("disconnected", "SEM LINK"); log(`falha SignalR: ${esc(e.message)}`); }
 }

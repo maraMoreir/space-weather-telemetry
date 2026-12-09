@@ -3,11 +3,13 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <!-- Base URL of the API when this dashboard is hosted elsewhere (CDN/other domain). Empty = same origin. -->
+  <meta name="swt-api-base" content="" />
   <title>SWT // Space Weather Telemetry</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&family=JetBrains+Mono:wght@300;400;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=2" />
+  <link rel="stylesheet" href="styles.css?v=3" />
 </head>
 <body>
   <canvas id="starfield" aria-hidden="true"></canvas>
@@ -29,10 +31,11 @@
     <div class="top-meta">
       <div class="meta"><span class="label">UTC</span><span id="utc-clock" class="value mono">--:--:--</span></div>
       <div class="meta"><span class="label">ÚLTIMO DELTA</span><span id="last-delta" class="value mono">—</span></div>
-      <label class="meta keybox" title="Chave de API (X-Api-Key). Necessária para ACK e, se configurado, para leitura.">
-        <span class="label">CHAVE</span>
-        <input type="password" id="api-key" autocomplete="off" spellcheck="false" placeholder="operador / leitura" />
-      </label>
+      <div class="meta auth" id="auth-box" title="Login via OIDC (Authorization Code + PKCE). Operadores podem reconhecer (ACK) alertas.">
+        <span class="label">ACESSO</span>
+        <span class="value mono" id="auth-user">anônimo</span>
+        <button type="button" id="auth-btn" class="auth-btn" hidden>ENTRAR</button>
+      </div>
       <label class="meta toggle" title="Assinar o grupo critical-alerts (somente alertas críticos)">
         <input type="checkbox" id="critical-only" /> <span class="label">SOMENTE CRÍTICOS</span>
       </label>
@@ -114,6 +117,7 @@
   <div class="toasts" id="toasts" aria-live="assertive"></div>
 
   <script src="lib/signalr.min.js"></script>
-  <script type="module" src="app.js?v=2"></script>
+  <script src="lib/oidc-client-ts.min.js"></script>
+  <script type="module" src="app.js?v=3"></script>
 </body>
 </html>

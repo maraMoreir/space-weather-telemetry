@@ -1,0 +1,106 @@
+{
+  "realm": "space-weather",
+  "enabled": true,
+  "displayName": "Space Weather Telemetry (dev)",
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "accessTokenLifespan": 300,
+  "roles": {
+    "realm": [
+      {
+        "name": "viewer",
+        "description": "Pode ver o painel e a API"
+      },
+      {
+        "name": "operator",
+        "description": "Pode reconhecer (ACK) alertas"
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "swt-dashboard",
+      "name": "Space Weather dashboard",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "redirectUris": [
+        "http://localhost:5097/*",
+        "http://localhost:5080/*"
+      ],
+      "webOrigins": [
+        "+"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:5097/*##http://localhost:5080/*"
+      },
+      "protocolMappers": [
+        {
+          "name": "audience swt-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "swt-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        },
+        {
+          "name": "realm roles as roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "config": {
+            "claim.name": "roles",
+            "multivalued": "true",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "operadora",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Operadora",
+      "lastName": "Dev",
+      "email": "operadora@example.local",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "operadora",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "operator",
+        "viewer"
+      ]
+    },
+    {
+      "username": "visitante",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Visitante",
+      "lastName": "Dev",
+      "email": "visitante@example.local",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "visitante",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "viewer"
+      ]
+    }
+  ]
+}

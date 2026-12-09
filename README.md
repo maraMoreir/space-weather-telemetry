@@ -54,28 +54,43 @@ NASA api.nasa.gov ──► Workers (BackgroundService) ──► Domínio (regr
 
 ## Como rodar
 
-Pré-requisitos: [.NET SDK 11](https://dotnet.microsoft.com/download/dotnet/11.0) e Docker (para PostgreSQL/RabbitMQ).
+Pré-requisitos: [.NET SDK 11](https://dotnet.microsoft.com/download/dotnet/11.0) e Docker.
 
 ```bash
-docker compose up -d postgres            # PostgreSQL 17 com usuário/senha de desenvolvimento
+docker compose up -d postgres keycloak    # PostgreSQL 17 + Keycloak (login) já configurados para desenvolvimento
 dotnet run --project src/SpaceWeather.Api # aplica as migrations no startup; Development usa DEMO_KEY
-# abra http://localhost:5097 — para dar ACK em alertas, informe no campo CHAVE: dev-operator-key-change-me
+# abra http://localhost:5097
 ```
 
-Segredos **nunca** ficam no código: em `appsettings.json` a chave da NASA, a senha do banco e as chaves de API são vazias.
-O ambiente Development traz apenas valores de desenvolvimento (DEMO_KEY, senha do Postgres local e uma chave de operador de teste).
+No painel, o botão **ENTRAR** leva ao Keycloak de desenvolvimento (http://localhost:8081). Usuários de teste do realm `space-weather`:
+
+| Usuário / senha | Papel | Pode |
+|---|---|---|
+| `operadora` / `operadora` | `operator` (+ `viewer`) | ver tudo e reconhecer (ACK) alertas |
+| `visitante` / `visitante` | `viewer` | ver tudo |
+
+Sem login o painel continua visível (leitura pública por padrão); o ACK exige um usuário `operator`.
+Esses usuários e senhas existem só no arquivo de desenvolvimento `deploy/keycloak/space-weather-realm.json`; nunca use em produção.
+
+Sem Keycloak, dá para gerar um token de desenvolvimento com o próprio .NET:
+`dotnet user-jwts create --project src/SpaceWeather.Api --role operator --audience swt-api` (o token vai no header `Authorization: Bearer`).
+
+Segredos **nunca** ficam no código: em `appsettings.json` a chave da NASA, a senha do banco e o provedor de identidade são vazios.
+O ambiente Development traz apenas valores locais (DEMO_KEY, senha do Postgres local, Keycloak em localhost:8081).
 Em qualquer outro ambiente use variáveis de ambiente, user-secrets ou um cofre:
 
 ```bash
 export NASA__APIKEY=<sua-chave>                                     # grátis em https://api.nasa.gov
 export ConnectionStrings__SpaceWeather="Host=...;Database=spaceweather;Username=...;Password=..."
-export Security__ApiKeys__0__Name=ops Security__ApiKeys__0__Key=<chave-forte> Security__ApiKeys__0__Roles__0=operator
+export Authentication__Schemes__Bearer__Authority=https://<seu-idp>/realms/space-weather
+export Authentication__Schemes__Bearer__ValidAudiences__0=swt-api
+export Security__Dashboard__Authority=https://<seu-idp>/realms/space-weather
 ```
 
-Stack completa (API + PostgreSQL + RabbitMQ + Aspire Dashboard):
+Stack completa (API + PostgreSQL + Keycloak + RabbitMQ + Aspire Dashboard), painel em http://localhost:5080:
 
 ```bash
-OPERATOR_API_KEY=<chave-forte> NASA_API_KEY=<sua-chave> docker compose up --build
+NASA_API_KEY=<sua-chave> docker compose up --build
 ```
 
 ### Cota da NASA (DEMO_KEY)
@@ -105,8 +120,8 @@ dotnet test   # testes usam SQLite em memória, não precisam de Docker
 | `SpaceWeather.Domain` | Agregados `SolarEvent` (TPH: `SolarFlare`, `CoronalMassEjection`, `GeomagneticStorm`), `NearEarthObject`, `SpaceWeatherAlert`, `SpaceWeatherCondition`; VOs `RiskLevel`, `FlareClass`, `KpIndex`, `OrbitalApproach`; `SpaceWeatherRiskEngine`; eventos de domínio |
 | `SpaceWeather.Application` | DTOs, eventos de integração (union C# 15 `SpaceWeatherIntegrationEvent`), portas (`IDonkiClient`, `INeoWsClient`, `IIntegrationEventBus`, `IRealtimeNotifier`), `AlertPolicy` |
 | `SpaceWeather.Infrastructure` | Clientes NASA + anti-corrupção + orçamento de cota, EF Core/PostgreSQL + migrations, ingestão idempotente, outbox, InProcess/RabbitMQ, lock distribuído, workers, métricas |
-| `SpaceWeather.Api` | Minimal APIs, `SpaceWeatherHub`, autenticação por chave de API, OpenTelemetry, painel em `wwwroot` |
-| `tests/SpaceWeather.Tests` | 61 testes (VOs, regras, eventos, normalização/hash, janelas, mapeamento NASA, orçamento de cota, locks, ingestão idempotente) |
+| `SpaceWeather.Api` | Minimal APIs, `SpaceWeatherHub`, autenticação JWT/OIDC e CORS, OpenTelemetry, painel em `wwwroot` (login OIDC + PKCE) |
+| `tests/SpaceWeather.Tests` | 70 testes (VOs, regras, eventos, normalização/hash, janelas, mapeamento NASA, orçamento de cota, locks, ingestão idempotente, autenticação/autorização e CORS da API) |
 
 ## Ingestão
 
@@ -137,12 +152,13 @@ O `SaveChangesAsync` do `DbContext` despacha esses eventos, cria os alertas (`Al
 | GET | `/api/v1/events/solar` | `type=CME\|GST\|FLR`, `severity` (mínima), `from`, `to`, `page`, `pageSize` |
 | GET | `/api/v1/events/neos` | `minRisk`, `hazardousOnly`, `maxLunarDistance`, `from`, `to`, `page`, `pageSize` |
 | GET | `/api/v1/alerts` | `level` (mínimo), `acknowledged`, `category`, `from`, `to`, `page`, `pageSize` |
-| POST | `/api/v1/alerts/{id}/acknowledge` | exige chave com papel `operator` (header `X-Api-Key`); o autor do ACK vem da chave |
+| POST | `/api/v1/alerts/{id}/acknowledge` | exige JWT com papel `operator` (`Authorization: Bearer`); quem reconheceu vem do token (`preferred_username`) |
+| GET | `/api/v1/client-config` | público: authority/client id OIDC que o painel usa para o login |
 | GET | `/health`, `/openapi/v1.json` (Development) | |
 
 ## Tempo real
 
-Hub `/hubs/space-weather` (`SpaceWeatherHub`, tipado por `ISpaceWeatherClient`; com `RequireKeyForRead` a chave vai em `access_token`):
+Hub `/hubs/space-weather` (`SpaceWeatherHub`, tipado por `ISpaceWeatherClient`; o JWT vai em `access_token`, aceito só no caminho do hub):
 
 - `OnNewAlert(AlertDto)` → grupo `all-telemetry`, e também `critical-alerts` se Critical
 - `OnTelemetryUpdated(TelemetryUpdatedIntegrationEvent)` → só os eventos criados/revisados no ciclo + condição composta + checkpoints
@@ -167,11 +183,28 @@ OpenTelemetry (traces + métricas), exporta via OTLP quando `OTEL_EXPORTER_OTLP_
 
 ## Segurança
 
-Autenticação por chave de API (`X-Api-Key`, comparação em tempo constante), configurada em `Security:ApiKeys` com papéis `viewer`/`operator`.
+**Autenticação: OIDC + JWT Bearer.** A API não guarda usuários nem senhas: ela só valida tokens emitidos por um provedor de identidade
+(Keycloak no desenvolvimento; em produção pode ser Keycloak, Entra ID, Auth0, Okta...). A validação confere assinatura (chaves do
+`.well-known/openid-configuration` do provedor), emissor, audiência (`swt-api`) e validade, com tolerância de relógio de 30 s.
 
-- `POST /alerts/{id}/acknowledge` sempre exige `operator`.
-- `Security:RequireKeyForRead=true` passa a exigir `viewer` ou `operator` para os GETs e para o hub (o painel envia a chave do campo CHAVE,
-  guardada só na aba do navegador via `sessionStorage`).
+- Configuração em `Authentication:Schemes:Bearer` (`Authority`, `ValidAudiences`, `ValidIssuers`, `MetadataAddress`), lida pelo próprio ASP.NET Core.
+- **Papéis**: `viewer` (ver) e `operator` (ver + ACK). O `RoleClaimsTransformation` entende os formatos mais comuns: `roles`
+  (mapper do Keycloak, app roles do Entra ID), `role` (`dotnet user-jwts`) e `realm_access.roles` (padrão do Keycloak).
+- **Políticas**: `operate` (ACK) sempre exige `operator`. `read` (GETs e hub) é pública por padrão; com `Security:RequireAuthForRead=true`
+  passa a exigir `viewer` ou `operator`, e o painel redireciona para o login.
+- **SignalR**: navegadores não conseguem enviar headers em WebSocket, então o token vai em `access_token`. A API só aceita esse
+  parâmetro em `/hubs/*`; na API REST o token precisa estar no header.
+- **Painel**: login com **Authorization Code + PKCE** (cliente público `swt-dashboard`, sem segredo no navegador) usando a biblioteca
+  `oidc-client-ts`. O token fica em `sessionStorage` (some ao fechar a aba) e vale 5 minutos no realm de exemplo.
+
+**CORS.** Por padrão a API só atende o próprio domínio. Para hospedar o painel numa CDN ou em outro domínio:
+
+1. Copie `src/SpaceWeather.Api/wwwroot` para a CDN e preencha `<meta name="swt-api-base" content="https://api.seudominio.com">` no `index.html`.
+2. Na API, libere a origem do painel: `Cors__AllowedOrigins__0=https://painel.seudominio.com` (lista explícita, sem `*`).
+3. No provedor de identidade, cadastre `https://painel.seudominio.com/*` como redirect URI e web origin do cliente `swt-dashboard`.
+
+A política aceita só `GET`/`POST` e os headers `Authorization`, `Content-Type`, `X-Requested-With`, `X-SignalR-User-Agent`, sem
+credenciais/cookies (a autenticação é por token), com cache de preflight de 10 min.
 
 ## Execução em várias instâncias
 
@@ -189,7 +222,7 @@ Autenticação por chave de API (`X-Api-Key`, comparação em tempo constante), 
 - **Argumentos em collection expressions** (`[with(StringComparer.Ordinal), ...]`, `[with(capacity: n)]`).
 - ASP.NET Core 11: OpenAPI 3.2, tracing nativo, `ShortCircuit()` no `/health`. Runtime Async ativo por padrão no `net11.0`.
 
-## Limitações conhecidas / próximos passos
+## Próximos passos sugeridos
 
-- Chaves de API estáticas; para usuários reais, trocar por OIDC/JWT (o hub já aceita token via `access_token`).
-- O painel é servido pela própria API; para CDN/outro domínio, configurar CORS.
+- Em produção, servir API, painel e provedor de identidade com HTTPS (o `RequireHttpsMetadata` só é desligado em Development).
+- Renovação silenciosa do token no painel (refresh token) para sessões longas de operação.

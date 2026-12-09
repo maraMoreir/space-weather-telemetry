@@ -15,7 +15,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSpaceWeatherInfrastructure(builder.Configuration);
 builder.Services.AddSingleton<IRealtimeNotifier, SignalRRealtimeNotifier>();
 builder.Services.AddSignalR();
-builder.Services.AddSpaceWeatherSecurity(builder.Configuration);
+builder.Services.AddSpaceWeatherSecurity(builder.Configuration, builder.Environment);
 builder.Services.AddProblemDetails();
 builder.Services.AddOpenApi();
 builder.Services.AddHealthChecks().AddDbContextCheck<SpaceWeatherDbContext>("database");
@@ -64,11 +64,13 @@ app.UseStaticFiles(new StaticFileOptions
             ctx.Context.Response.Headers.CacheControl = "no-cache";
     },
 });
+app.UseCors(CorsSettings.PolicyName);
 app.UseAuthentication();
 app.UseAuthorization();
 
 if (app.Environment.IsDevelopment()) app.MapOpenApi();
 
+app.MapClientConfig();
 app.MapSpaceWeatherApi();
 app.MapHub<SpaceWeatherHub>(SpaceWeatherHub.Path).RequireAuthorization(Policies.Read);
 app.MapHealthChecks("/health").ShortCircuit();
