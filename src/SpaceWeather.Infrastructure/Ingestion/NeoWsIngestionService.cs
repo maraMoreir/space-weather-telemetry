@@ -7,6 +7,7 @@ using SpaceWeather.Application.Contracts;
 using SpaceWeather.Domain.NearEarthObjects;
 using SpaceWeather.Domain.Risk;
 using SpaceWeather.Domain.ValueObjects;
+using SpaceWeather.Infrastructure.Nasa;
 using SpaceWeather.Infrastructure.Observability;
 using SpaceWeather.Infrastructure.Options;
 using SpaceWeather.Infrastructure.Persistence;
@@ -92,6 +93,12 @@ public sealed class NeoWsIngestionService(
                     stats.CreatedCount, stats.RevisedCount, db.CheckpointSnapshot()));
             }
         }
+        catch (NasaBudgetExceededException ex)
+        {
+            outcome = "skipped";
+            checkpoint.MarkSkipped($"Skipped: {ex.Message}");
+            logger.LogWarning("{Source} cycle skipped: {Reason}", Source, ex.Message);
+        }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             outcome = "failure";
@@ -121,6 +128,10 @@ public sealed class NeoWsIngestionService(
             try
             {
                 if (await neoWs.LookupAsync(neo.ExternalId, ct) is { } lookup) neo.EnrichOrbit(lookup.OrbitClass);
+            }
+            catch (NasaBudgetExceededException)
+            {
+                break; // keep the remaining budget for the feed
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

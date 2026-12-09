@@ -4,6 +4,7 @@ using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 using SpaceWeather.Api.Endpoints;
 using SpaceWeather.Api.Realtime;
+using SpaceWeather.Api.Security;
 using SpaceWeather.Application.Abstractions;
 using SpaceWeather.Infrastructure;
 using SpaceWeather.Infrastructure.Observability;
@@ -14,51 +15,55 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSpaceWeatherInfrastructure(builder.Configuration);
 builder.Services.AddSingleton<IRealtimeNotifier, SignalRRealtimeNotifier>();
 builder.Services.AddSignalR();
+builder.Services.AddSpaceWeatherSecurity(builder.Configuration);
 builder.Services.AddProblemDetails();
 builder.Services.AddOpenApi();
 builder.Services.AddHealthChecks().AddDbContextCheck<SpaceWeatherDbContext>("database");
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter()));
 
-// OpenTelemetry: traces (ASP.NET Core, HttpClient, ingestion) + metrics (custom + runtime). Export via OTLP when configured.
+// OpenTelemetry. ASP.NET Core 11 and HttpClient emit traces/metrics natively, so no instrumentation packages are needed:
+// we subscribe to their ActivitySources/Meters plus our own. Export via OTLP when OTEL_EXPORTER_OTLP_ENDPOINT is set.
 var otlpEndpoint = builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"];
+var consoleExporter = builder.Configuration.GetValue<bool>("Telemetry:ConsoleExporter");
 builder.Services.AddOpenTelemetry()
     .ConfigureResource(r => r.AddService("space-weather-telemetry", serviceVersion: "1.0.0"))
     .WithTracing(t =>
     {
-        t.AddSource(SpaceWeatherTelemetry.ActivitySourceName)
-         .AddAspNetCoreInstrumentation(o => o.Filter = ctx => !ctx.Request.Path.StartsWithSegments("/health"))
-         .AddHttpClientInstrumentation();
+        t.AddSource(SpaceWeatherTelemetry.ActivitySourceName, "Microsoft.AspNetCore", "System.Net.Http", "Npgsql");
         if (otlpEndpoint is not null) t.AddOtlpExporter();
-        if (builder.Configuration.GetValue<bool>("Telemetry:ConsoleExporter")) t.AddConsoleExporter();
+        if (consoleExporter) t.AddConsoleExporter();
     })
     .WithMetrics(m =>
     {
-        m.AddMeter(SpaceWeatherTelemetry.MeterName)
-         .AddAspNetCoreInstrumentation()
-         .AddHttpClientInstrumentation()
-         .AddRuntimeInstrumentation();
+        m.AddMeter(SpaceWeatherTelemetry.MeterName,
+            "Microsoft.AspNetCore.Hosting", "Microsoft.AspNetCore.Server.Kestrel", "Microsoft.AspNetCore.Http.Connections",
+            "System.Net.Http", "System.Runtime");
         if (otlpEndpoint is not null) m.AddOtlpExporter();
-        if (builder.Configuration.GetValue<bool>("Telemetry:ConsoleExporter")) m.AddConsoleExporter();
+        if (consoleExporter) m.AddConsoleExporter();
     });
 
 var app = builder.Build();
 
 await using (var scope = app.Services.CreateAsyncScope())
 {
-    // MVP: schema is created on startup. Switch to EF migrations before running multiple instances.
-    await scope.ServiceProvider.GetRequiredService<SpaceWeatherDbContext>().Database.EnsureCreatedAsync();
+    // Apply EF Core migrations (EF takes a database-level migration lock, so concurrent instances are safe).
+    // Set Database:MigrateOnStartup=false to run migrations from the pipeline instead (dotnet ef database update / bundle).
+    if (app.Configuration.GetValue("Database:MigrateOnStartup", true))
+        await scope.ServiceProvider.GetRequiredService<SpaceWeatherDbContext>().Database.MigrateAsync();
 }
 
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.UseDefaultFiles();
 app.UseStaticFiles();
+app.UseAuthentication();
+app.UseAuthorization();
 
 if (app.Environment.IsDevelopment()) app.MapOpenApi();
 
 app.MapSpaceWeatherApi();
-app.MapHub<SpaceWeatherHub>(SpaceWeatherHub.Path);
-app.MapHealthChecks("/health");
+app.MapHub<SpaceWeatherHub>(SpaceWeatherHub.Path).RequireAuthorization(Policies.Read);
+app.MapHealthChecks("/health").ShortCircuit();
 
 app.Run();
 

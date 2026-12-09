@@ -41,8 +41,12 @@ const svg = (tag, attrs = {}, parent) => {
   parent?.appendChild(el);
   return el;
 };
+// API key (viewer/operator) kept only for this browser tab.
+const apiKey = () => sessionStorage.getItem("swt-api-key") || "";
+const authHeaders = () => (apiKey() ? { "X-Api-Key": apiKey() } : {});
+
 async function getJson(url) {
-  const r = await fetch(url, { headers: { Accept: "application/json" } });
+  const r = await fetch(url, { headers: { Accept: "application/json", ...authHeaders() } });
   if (!r.ok) throw new Error(`${r.status} ${url}`);
   return r.json();
 }
@@ -281,7 +285,7 @@ function toast(alert) {
 
 // ---------- real-time ----------
 const conn = new signalR.HubConnectionBuilder()
-  .withUrl(HUB)
+  .withUrl(HUB, { accessTokenFactory: () => apiKey() })
   .withAutomaticReconnect([0, 2000, 5000, 10000, 30000])
   .configureLogging(signalR.LogLevel.Warning)
   .build();
@@ -337,7 +341,12 @@ $("alert-feed").addEventListener("click", async (ev) => {
   if (!id) return;
   ev.target.disabled = true;
   try {
-    await fetch(`${API}/alerts/${id}/acknowledge`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ by: "flight-controller" }) });
+    const r = await fetch(`${API}/alerts/${id}/acknowledge`, { method: "POST", headers: authHeaders() });
+    if (r.status === 401 || r.status === 403) {
+      ev.target.disabled = false;
+      toast({ level: "High", category: "ACESSO", title: "ACK exige uma chave com papel operator (campo CHAVE no topo)." });
+      $("api-key").focus();
+    } else if (!r.ok) ev.target.disabled = false;
   } catch { ev.target.disabled = false; }
 });
 
@@ -345,6 +354,14 @@ $("critical-only").addEventListener("change", async (ev) => {
   if (conn.state !== signalR.HubConnectionState.Connected) return;
   if (ev.target.checked) { await conn.invoke("Subscribe", "critical-alerts"); await conn.invoke("Unsubscribe", "all-telemetry"); log("modo somente críticos"); }
   else { await conn.invoke("Subscribe", "all-telemetry"); await conn.invoke("Unsubscribe", "critical-alerts"); await loadSnapshot(); log("telemetria completa"); }
+});
+
+$("api-key").value = apiKey();
+$("api-key").addEventListener("change", async (ev) => {
+  sessionStorage.setItem("swt-api-key", ev.target.value.trim());
+  log("chave atualizada · reconectando");
+  await conn.stop();
+  await boot();
 });
 
 // ---------- chrome ----------
@@ -373,8 +390,9 @@ setInterval(() => { renderUplink(); renderCmes(); }, 30000); // re-render relati
 })();
 
 // ---------- boot ----------
-(async () => {
-  try { await loadSnapshot(); } catch (e) { log(`falha ao carregar snapshot: ${esc(e.message)}`); }
+async function boot() {
+  try { await loadSnapshot(); } catch (e) { log(`falha ao carregar snapshot: ${esc(e.message)}${/401/.test(e.message) ? " · informe a CHAVE" : ""}`); }
   try { await conn.start(); setLink("connected", "LINK ATIVO"); log("SignalR conectado · grupo all-telemetry"); }
   catch (e) { setLink("disconnected", "SEM LINK"); log(`falha SignalR: ${esc(e.message)}`); }
-})();
+}
+boot();

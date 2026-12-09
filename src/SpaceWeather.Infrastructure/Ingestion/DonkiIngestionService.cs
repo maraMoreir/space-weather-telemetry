@@ -6,6 +6,7 @@ using SpaceWeather.Application.Abstractions;
 using SpaceWeather.Application.Contracts;
 using SpaceWeather.Domain.Risk;
 using SpaceWeather.Domain.SolarEvents;
+using SpaceWeather.Infrastructure.Nasa;
 using SpaceWeather.Infrastructure.Observability;
 using SpaceWeather.Infrastructure.Options;
 using SpaceWeather.Infrastructure.Persistence;
@@ -125,6 +126,12 @@ public sealed class DonkiIngestionService(
             }
 
             checkpoint.MarkSuccess(window.Start, window.End, records.Count);
+        }
+        catch (NasaBudgetExceededException ex)
+        {
+            outcome = "skipped";
+            checkpoint.MarkSkipped($"Skipped: {ex.Message}");
+            logger.LogWarning("{Source} cycle skipped: {Reason}", source, ex.Message);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {

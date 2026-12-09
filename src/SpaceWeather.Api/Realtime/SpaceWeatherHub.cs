@@ -17,7 +17,7 @@ public static class HubGroups
     public const string AllTelemetry = "all-telemetry";
     public const string CriticalAlerts = "critical-alerts";
 
-    public static readonly IReadOnlySet<string> Known = new HashSet<string>(StringComparer.Ordinal) { AllTelemetry, CriticalAlerts };
+    public static readonly IReadOnlySet<string> Known = (HashSet<string>)[with(StringComparer.Ordinal), AllTelemetry, CriticalAlerts];
 }
 
 /// <summary>

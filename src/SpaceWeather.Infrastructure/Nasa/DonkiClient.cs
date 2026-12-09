@@ -34,7 +34,7 @@ public sealed class DonkiClient(HttpClient http, ILogger<DonkiClient> logger) : 
         using var doc = JsonDocument.Parse(body);
         if (doc.RootElement.ValueKind != JsonValueKind.Array) return [];
 
-        var result = new List<NasaRecord<T>>();
+        List<NasaRecord<T>> result = [with(capacity: doc.RootElement.GetArrayLength())];
         foreach (var item in doc.RootElement.EnumerateArray())
         {
             try

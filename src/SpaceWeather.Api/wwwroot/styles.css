@@ -46,6 +46,8 @@ body {
 .meta { display: flex; flex-direction: column; gap: 2px; }
 .meta.toggle { flex-direction: row; align-items: center; gap: 6px; cursor: pointer; }
 .meta.toggle input { accent-color: var(--critical); }
+.keybox input { background: transparent; border: 1px solid var(--panel-edge); color: var(--cyan); font-family: var(--mono); font-size: 12px; padding: 3px 6px; width: 150px; }
+.keybox input:focus { outline: none; border-color: var(--cyan); box-shadow: 0 0 8px rgba(77,226,255,.4); }
 .label { font-size: 10px; letter-spacing: .2em; color: var(--muted); text-transform: uppercase; }
 .value { font-size: 15px; color: var(--cyan); }
 .link { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border: 1px solid var(--panel-edge); font-family: var(--mono); font-size: 12px; letter-spacing: .12em; }

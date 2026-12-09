@@ -20,7 +20,7 @@ public sealed class NeoWsClient(HttpClient http, ILogger<NeoWsClient> logger) : 
         using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
 
         var byId = new Dictionary<string, NasaRecord<NearEarthObjectData>>();
-        if (doc.RootElement.Prop("near_earth_objects") is not { ValueKind: JsonValueKind.Object } days) return [];
+        if (doc.RootElement["near_earth_objects"] is not { ValueKind: JsonValueKind.Object } days) return [];
 
         foreach (var day in days.EnumerateObject())
         foreach (var neo in day.Value.EnumerateArray())
@@ -49,7 +49,7 @@ public sealed class NeoWsClient(HttpClient http, ILogger<NeoWsClient> logger) : 
         response.EnsureSuccessStatusCode();
         await using var stream = await response.Content.ReadAsStreamAsync(ct);
         using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
-        var orbitClass = doc.RootElement.Prop("orbital_data")?.Prop("orbit_class");
+        var orbitClass = doc.RootElement["orbital_data"]?["orbit_class"];
         var label = orbitClass is { } oc
             ? $"{oc.Str("orbit_class_type")} — {oc.Str("orbit_class_description")}".Trim(' ', '—')
             : null;
@@ -68,8 +68,8 @@ public sealed class NeoWsClient(HttpClient http, ILogger<NeoWsClient> logger) : 
                 Time = a.Num("epoch_date_close_approach") is { } ms
                     ? DateTimeOffset.FromUnixTimeMilliseconds((long)ms).UtcDateTime
                     : JsonRead.ParseTime(a.Str("close_approach_date")),
-                Km = a.Prop("miss_distance")?.Num("kilometers"),
-                Vel = a.Prop("relative_velocity")?.Num("kilometers_per_second"),
+                Km = a["miss_distance"]?.Num("kilometers"),
+                Vel = a["relative_velocity"]?.Num("kilometers_per_second"),
             })
             .Where(a => a.Time is not null && a.Km is not null && a.Vel is not null)
             .OrderBy(a => a.Km)
@@ -77,7 +77,7 @@ public sealed class NeoWsClient(HttpClient http, ILogger<NeoWsClient> logger) : 
         if (approach is null) return null;
 
         var pha = neo.Bool("is_potentially_hazardous_asteroid");
-        var meters = neo.Prop("estimated_diameter")?.Prop("meters");
+        var meters = neo["estimated_diameter"]?["meters"];
 
         return new NearEarthObjectData(
             id,

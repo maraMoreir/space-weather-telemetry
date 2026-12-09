@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Http.HttpResults;
-using Microsoft.AspNetCore.Mvc;
+using System.Security.Claims;
+using SpaceWeather.Api.Security;
 using Microsoft.EntityFrameworkCore;
 using SpaceWeather.Application.Contracts;
 using SpaceWeather.Domain.Alerts;
@@ -13,13 +14,12 @@ namespace SpaceWeather.Api.Endpoints;
 public sealed record SolarQuery(string? Type, string? Severity, DateTime? From, DateTime? To, int? Page, int? PageSize);
 public sealed record NeoQuery(string? MinRisk, bool? HazardousOnly, double? MaxLunarDistance, DateTime? From, DateTime? To, int? Page, int? PageSize);
 public sealed record AlertQuery(string? Level, bool? Acknowledged, string? Category, DateTime? From, DateTime? To, int? Page, int? PageSize);
-public sealed record AcknowledgeRequest(string? By);
 
 public static class SpaceWeatherEndpoints
 {
     public static IEndpointRouteBuilder MapSpaceWeatherApi(this IEndpointRouteBuilder app)
     {
-        var api = app.MapGroup("/api/v1").WithTags("Space Weather");
+        var api = app.MapGroup("/api/v1").WithTags("Space Weather").RequireAuthorization(Policies.Read);
 
         api.MapGet("/telemetry/overview", (SpaceWeatherQueries q, CancellationToken ct) => q.GetOverviewAsync(ct))
             .WithName("GetTelemetryOverview")
@@ -38,6 +38,7 @@ public static class SpaceWeatherEndpoints
             .WithSummary("Alert history with acknowledgement state.");
 
         api.MapPost("/alerts/{id:guid}/acknowledge", AcknowledgeAsync)
+            .RequireAuthorization(Policies.Operate)
             .WithName("AcknowledgeAlert")
             .WithSummary("Acknowledge an alert (broadcast to connected dashboards).");
 
@@ -92,11 +93,11 @@ public static class SpaceWeatherEndpoints
     }
 
     private static async Task<Results<Ok<AlertDto>, NotFound>> AcknowledgeAsync(
-        Guid id, [FromBody] AcknowledgeRequest? body, SpaceWeatherDbContext db, CancellationToken ct)
+        Guid id, ClaimsPrincipal user, SpaceWeatherDbContext db, CancellationToken ct)
     {
         var alert = await db.Alerts.FirstOrDefaultAsync(a => a.Id == id, ct);
         if (alert is null) return TypedResults.NotFound();
-        alert.Acknowledge(body?.By ?? "operator");
+        alert.Acknowledge(user.Identity?.Name ?? "operator"); // who acknowledged comes from the authenticated key, not the body
         await db.SaveChangesAsync(ct); // AlertAcknowledged → outbox → SignalR
         return TypedResults.Ok(alert.ToDto());
     }

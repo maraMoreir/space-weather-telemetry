@@ -13,6 +13,15 @@ public sealed class NasaOptions
     public int TotalTimeoutSeconds { get; set; } = 90;
     public int MaxRetryAttempts { get; set; } = 3;
     public int CircuitBreakDurationSeconds { get; set; } = 120;
+
+    /// <summary>Client-side request budget; null = automatic (DEMO_KEY: 25/h and 45/day, personal key: 900/h).</summary>
+    public NasaBudgetOptions Budget { get; set; } = new();
+}
+
+public sealed class NasaBudgetOptions
+{
+    public int? MaxRequestsPerHour { get; set; }
+    public int? MaxRequestsPerDay { get; set; }
 }
 
 public sealed class IngestionOptions

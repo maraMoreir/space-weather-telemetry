@@ -43,11 +43,24 @@ public sealed class OutboxDispatcher(
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<SpaceWeatherDbContext>();
 
-        var batch = await db.OutboxMessages
-            .Where(m => m.ProcessedAtUtc == null && m.Attempts < _opt.MaxAttempts)
-            .OrderBy(m => m.OccurredAtUtc)
-            .Take(_opt.BatchSize)
-            .ToListAsync(ct);
+        // Claim a batch. On PostgreSQL rows are locked with FOR UPDATE SKIP LOCKED inside a transaction, so several
+        // API instances can relay concurrently without publishing the same message twice.
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var batch = db.Database.IsNpgsql()
+            ? await db.OutboxMessages
+                .FromSql($"""
+                    SELECT * FROM "OutboxMessages"
+                    WHERE "ProcessedAtUtc" IS NULL AND "Attempts" < {_opt.MaxAttempts}
+                    ORDER BY "OccurredAtUtc"
+                    LIMIT {_opt.BatchSize}
+                    FOR UPDATE SKIP LOCKED
+                    """)
+                .ToListAsync(ct)
+            : await db.OutboxMessages
+                .Where(m => m.ProcessedAtUtc == null && m.Attempts < _opt.MaxAttempts)
+                .OrderBy(m => m.OccurredAtUtc)
+                .Take(_opt.BatchSize)
+                .ToListAsync(ct);
 
         foreach (var message in batch)
         {
@@ -77,6 +90,7 @@ public sealed class OutboxDispatcher(
         }
 
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         return batch.Count;
     }
 }

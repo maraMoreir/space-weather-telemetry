@@ -20,7 +20,6 @@ public sealed class SpaceWeatherRiskEngine(RiskPolicy policy)
         SolarFlare flare => AssessFlare(flare.FlareClass),
         CoronalMassEjection cme => AssessCme(cme),
         GeomagneticStorm gst => AssessKp(gst.MaxKp),
-        _ => RiskAssessment.Nominal("Unknown event type"),
     };
 
     public RiskAssessment AssessFlare(FlareClass fc)

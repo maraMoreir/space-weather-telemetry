@@ -33,6 +33,13 @@ public sealed class IngestionCheckpoint
         LastError = null;
     }
 
+    /// <summary>Cycle intentionally not executed (e.g. request budget exhausted): not counted as a failure.</summary>
+    public void MarkSkipped(string reason)
+    {
+        LastAttemptAtUtc = DateTime.UtcNow;
+        LastError = reason.Length > 500 ? reason[..500] : reason;
+    }
+
     public void MarkFailure(string error)
     {
         LastAttemptAtUtc = DateTime.UtcNow;

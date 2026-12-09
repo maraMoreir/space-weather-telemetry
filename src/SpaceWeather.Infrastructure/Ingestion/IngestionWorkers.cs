@@ -2,12 +2,13 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using SpaceWeather.Infrastructure.Coordination;
 using SpaceWeather.Infrastructure.Options;
 
 namespace SpaceWeather.Infrastructure.Ingestion;
 
 /// <summary>Runs an ingestion cycle immediately (after a startup delay) and then on a fixed interval.</summary>
-public abstract class PeriodicIngestionWorker(IServiceScopeFactory scopes, ILogger logger) : BackgroundService
+public abstract class PeriodicIngestionWorker(IServiceScopeFactory scopes, IDistributedLock distributedLock, ILogger logger) : BackgroundService
 {
     protected abstract bool Enabled { get; }
     protected abstract TimeSpan Interval { get; }
@@ -29,8 +30,13 @@ public abstract class PeriodicIngestionWorker(IServiceScopeFactory scopes, ILogg
         {
             try
             {
-                await using var scope = scopes.CreateAsyncScope();
-                await RunOnceAsync(scope.ServiceProvider, stoppingToken);
+                // Only one instance in the cluster ingests a given source at a time.
+                await using var handle = await distributedLock.TryAcquireAsync($"ingestion:{Name}", stoppingToken);
+                if (handle is not null)
+                {
+                    await using var scope = scopes.CreateAsyncScope();
+                    await RunOnceAsync(scope.ServiceProvider, stoppingToken);
+                }
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
@@ -41,8 +47,8 @@ public abstract class PeriodicIngestionWorker(IServiceScopeFactory scopes, ILogg
     }
 }
 
-public sealed class DonkiIngestionWorker(IServiceScopeFactory scopes, IOptions<IngestionOptions> options, ILogger<DonkiIngestionWorker> logger)
-    : PeriodicIngestionWorker(scopes, logger)
+public sealed class DonkiIngestionWorker(IServiceScopeFactory scopes, IDistributedLock distributedLock, IOptions<IngestionOptions> options, ILogger<DonkiIngestionWorker> logger)
+    : PeriodicIngestionWorker(scopes, distributedLock, logger)
 {
     protected override bool Enabled => options.Value.Donki.Enabled;
     protected override TimeSpan Interval => options.Value.Donki.Interval;
@@ -53,8 +59,8 @@ public sealed class DonkiIngestionWorker(IServiceScopeFactory scopes, IOptions<I
         services.GetRequiredService<DonkiIngestionService>().RunAsync(ct);
 }
 
-public sealed class NeoWsIngestionWorker(IServiceScopeFactory scopes, IOptions<IngestionOptions> options, ILogger<NeoWsIngestionWorker> logger)
-    : PeriodicIngestionWorker(scopes, logger)
+public sealed class NeoWsIngestionWorker(IServiceScopeFactory scopes, IDistributedLock distributedLock, IOptions<IngestionOptions> options, ILogger<NeoWsIngestionWorker> logger)
+    : PeriodicIngestionWorker(scopes, distributedLock, logger)
 {
     protected override bool Enabled => options.Value.NeoWs.Enabled;
     protected override TimeSpan Interval => options.Value.NeoWs.Interval;

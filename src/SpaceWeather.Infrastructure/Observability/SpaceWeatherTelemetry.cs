@@ -20,6 +20,7 @@ public sealed class SpaceWeatherTelemetry : IDisposable
         RateLimitHits = _meter.CreateCounter<long>("nasa_rate_limit_hits_total", description: "HTTP 429 responses received from api.nasa.gov.");
         AlertsEmitted = _meter.CreateCounter<long>("alerts_emitted_total", description: "Alerts published to real-time consumers.");
         IngestedRecords = _meter.CreateCounter<long>("nasa_ingested_records_total", description: "Records processed by outcome (created/revised/unchanged).");
+        BudgetRejections = _meter.CreateCounter<long>("nasa_budget_rejections_total", description: "Calls refused locally because the NASA request budget was exhausted.");
         OutboxPublished = _meter.CreateCounter<long>("outbox_messages_published_total", description: "Outbox messages dispatched to the bus.");
     }
 
@@ -28,6 +29,7 @@ public sealed class SpaceWeatherTelemetry : IDisposable
     public Counter<long> AlertsEmitted { get; }
     public Counter<long> IngestedRecords { get; }
     public Counter<long> OutboxPublished { get; }
+    public Counter<long> BudgetRejections { get; }
 
     public void Dispose() => _meter.Dispose();
 }

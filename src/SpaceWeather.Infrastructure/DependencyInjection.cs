@@ -6,6 +6,7 @@ using Microsoft.Extensions.Options;
 using Polly;
 using SpaceWeather.Application.Abstractions;
 using SpaceWeather.Domain.Risk;
+using SpaceWeather.Infrastructure.Coordination;
 using SpaceWeather.Infrastructure.Ingestion;
 using SpaceWeather.Infrastructure.Messaging;
 using SpaceWeather.Infrastructure.Nasa;
@@ -35,10 +36,14 @@ public static class DependencyInjection
         services.AddSingleton(config.GetSection("RiskPolicy").Get<RiskPolicy>() ?? RiskPolicy.Default);
         services.AddSingleton<SpaceWeatherRiskEngine>();
 
+        var connectionString = config.GetConnectionString("SpaceWeather")
+            ?? throw new InvalidOperationException("ConnectionStrings:SpaceWeather (PostgreSQL) is not configured.");
         services.AddDbContext<SpaceWeatherDbContext>(o =>
-            o.UseSqlite(config.GetConnectionString("SpaceWeather") ?? "Data Source=spaceweather.db"));
+            o.UseNpgsql(connectionString));
+        services.AddSingleton<IDistributedLock, PostgresAdvisoryLock>();
 
         // NASA HTTP: api key (outer) → resilience (total timeout, retry w/ jitter, circuit breaker, attempt timeout) → 429 observer (per attempt).
+        services.AddSingleton<NasaRequestBudget>();
         services.AddTransient<NasaApiKeyHandler>();
         services.AddTransient<RateLimitObserverHandler>();
         AddNasaClient<IDonkiClient, DonkiClient>(services, "nasa-donki");

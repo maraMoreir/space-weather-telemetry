@@ -19,7 +19,6 @@ public static class Mapping
                 SolarFlare f => $"{f.FlareClass} flare" + (f.ActiveRegion is { } ar ? $" from AR{ar}" : "") + (f.SourceLocation is { } s ? $" @ {s}" : ""),
                 CoronalMassEjection c => $"CME {(c.SpeedKmS is { } sp ? $"{sp:0} km/s" : "speed n/a")}{(c.IsEarthDirected ? " · Earth-directed" : "")}",
                 GeomagneticStorm g => $"Geomagnetic storm Kp {g.MaxKp} (G{g.MaxKp.GScale})",
-                _ => e.Kind.ToString(),
             };
             return new SolarEventDto(
                 e.Id, e.Kind.ToString(), e.ExternalId, e.StartTimeUtc, e.Risk.Name, e.RiskFactors, summary,

@@ -5,38 +5,47 @@ O back-end ingere dados da NASA (DONKI `CME`, `GST`, `FLR` e NeoWs `feed`/`looku
 persiste histórico/alertas e empurra **apenas deltas** via SignalR para um painel em tempo real. O navegador nunca chama a NASA e não faz polling.
 
 ```
-NASA api.nasa.gov ──► Workers (BackgroundService) ──► Domínio (regras + eventos) ──► SQLite (eventos, snapshots, alertas, checkpoints, outbox)
-                       Polly: timeout/retry+jitter/CB                                    │  mesma transação
+NASA api.nasa.gov ──► Workers (BackgroundService) ──► Domínio (regras + eventos) ──► PostgreSQL (eventos, snapshots, alertas, checkpoints, outbox)
+                       Polly + orçamento de cota                                         │  mesma transação
                                                                                            ▼
                         Painel ◄── SignalR SpaceWeatherHub ◄── Consumidor ◄── Bus (InProcess | RabbitMQ) ◄── OutboxDispatcher
 ```
 
 ## Como rodar
 
-Pré-requisito: [.NET SDK 11](https://dotnet.microsoft.com/download/dotnet/11.0).
+Pré-requisitos: [.NET SDK 11](https://dotnet.microsoft.com/download/dotnet/11.0) e Docker (para PostgreSQL/RabbitMQ).
 
 ```bash
-dotnet run --project src/SpaceWeather.Api          # Development usa Nasa:ApiKey=DEMO_KEY
-# abra http://localhost:5097
+docker compose up -d postgres            # PostgreSQL 17 com usuário/senha de desenvolvimento
+dotnet run --project src/SpaceWeather.Api # aplica as migrations no startup; Development usa DEMO_KEY
+# abra http://localhost:5097 — para dar ACK em alertas, informe no campo CHAVE: dev-operator-key-change-me
 ```
 
-A chave **nunca** fica no código. Em `appsettings.json` ela é vazia; o ambiente Development usa `DEMO_KEY`.
-Para usar sua chave (grátis em https://api.nasa.gov):
+Segredos **nunca** ficam no código: em `appsettings.json` a chave da NASA, a senha do banco e as chaves de API são vazias.
+O ambiente Development traz apenas valores de desenvolvimento (DEMO_KEY, senha do Postgres local e uma chave de operador de teste).
+Em qualquer outro ambiente use variáveis de ambiente, user-secrets ou um cofre:
 
 ```bash
-dotnet user-secrets --project src/SpaceWeather.Api set Nasa:ApiKey "<sua-chave>"
-# ou: export NASA__APIKEY=<sua-chave>
+export NASA__APIKEY=<sua-chave>                                     # grátis em https://api.nasa.gov
+export ConnectionStrings__SpaceWeather="Host=...;Database=spaceweather;Username=...;Password=..."
+export Security__ApiKeys__0__Name=ops Security__ApiKeys__0__Key=<chave-forte> Security__ApiKeys__0__Roles__0=operator
 ```
 
-> O `DEMO_KEY` permite ~30 req/hora e ~50 req/dia por IP. Com o intervalo padrão (DONKI a cada 30 min = 3 req, NeoWs a cada 3 h)
-> o limite diário é atingido em algumas horas; o 429 é tratado (retry com `Retry-After`, circuit breaker, métrica `nasa_rate_limit_hits_total`),
-> mas para uso contínuo use uma chave pessoal.
-
-Stack completa (API + RabbitMQ + Aspire Dashboard para traces/métricas OTLP):
+Stack completa (API + PostgreSQL + RabbitMQ + Aspire Dashboard):
 
 ```bash
-NASA_API_KEY=<sua-chave> docker compose up --build
+OPERATOR_API_KEY=<chave-forte> NASA_API_KEY=<sua-chave> docker compose up --build
 ```
+
+### Cota da NASA (DEMO_KEY)
+
+O `DEMO_KEY` permite ~30 req/hora e ~50 req/dia por IP. Além do retry/circuit breaker, a API mantém um **orçamento local de requisições**
+(`NasaRequestBudget`): com `DEMO_KEY` o padrão é 25/hora e 45/dia (chave pessoal: 900/hora). Chamadas acima do orçamento não são enviadas;
+o ciclo é marcado como *skipped* no checkpoint (não conta como falha) e a métrica `nasa_budget_rejections_total` sobe. Se a NASA responder
+`X-RateLimit-Remaining: 0`, as chamadas ficam pausadas até a próxima hora. Ajuste em `Nasa:Budget:MaxRequestsPerHour/MaxRequestsPerDay`.
+
+Os intervalos de Development foram ajustados para caber no DEMO_KEY: DONKI a cada 3 h (3 req) e NeoWs a cada 6 h (1 req + até 2 lookups)
+≈ 36 req/dia. Com chave pessoal, use os padrões de `appsettings.json` (DONKI 30 min, NeoWs 3 h).
 
 ### Sem internet / testes locais
 
@@ -45,7 +54,7 @@ NASA_API_KEY=<sua-chave> docker compose up --build
 ```bash
 python3 tools/nasa-stub/stub.py 9099
 Nasa__BaseUrl=http://127.0.0.1:9099/ Ingestion__Donki__Interval=00:01:00 dotnet run --project src/SpaceWeather.Api
-dotnet test
+dotnet test   # testes usam SQLite em memória, não precisam de Docker
 ```
 
 ## Estrutura
@@ -54,9 +63,9 @@ dotnet test
 |---|---|
 | `SpaceWeather.Domain` | Agregados `SolarEvent` (TPH: `SolarFlare`, `CoronalMassEjection`, `GeomagneticStorm`), `NearEarthObject`, `SpaceWeatherAlert`, `SpaceWeatherCondition`; VOs `RiskLevel`, `FlareClass`, `KpIndex`, `OrbitalApproach`; `SpaceWeatherRiskEngine`; eventos de domínio |
 | `SpaceWeather.Application` | DTOs, eventos de integração (union C# 15 `SpaceWeatherIntegrationEvent`), portas (`IDonkiClient`, `INeoWsClient`, `IIntegrationEventBus`, `IRealtimeNotifier`), `AlertPolicy` |
-| `SpaceWeather.Infrastructure` | Clientes NASA + anti-corrupção, EF Core/SQLite, ingestão idempotente, outbox, InProcess/RabbitMQ, workers, métricas |
-| `SpaceWeather.Api` | Minimal APIs, `SpaceWeatherHub`, OpenTelemetry, painel em `wwwroot` |
-| `tests/SpaceWeather.Tests` | 55 testes (VOs, regras, eventos, normalização/hash, janelas, mapeamento NASA, ingestão idempotente em SQLite) |
+| `SpaceWeather.Infrastructure` | Clientes NASA + anti-corrupção + orçamento de cota, EF Core/PostgreSQL + migrations, ingestão idempotente, outbox, InProcess/RabbitMQ, lock distribuído, workers, métricas |
+| `SpaceWeather.Api` | Minimal APIs, `SpaceWeatherHub`, autenticação por chave de API, OpenTelemetry, painel em `wwwroot` |
+| `tests/SpaceWeather.Tests` | 61 testes (VOs, regras, eventos, normalização/hash, janelas, mapeamento NASA, orçamento de cota, locks, ingestão idempotente) |
 
 ## Ingestão
 
@@ -87,12 +96,12 @@ O `SaveChangesAsync` do `DbContext` despacha esses eventos, cria os alertas (`Al
 | GET | `/api/v1/events/solar` | `type=CME\|GST\|FLR`, `severity` (mínima), `from`, `to`, `page`, `pageSize` |
 | GET | `/api/v1/events/neos` | `minRisk`, `hazardousOnly`, `maxLunarDistance`, `from`, `to`, `page`, `pageSize` |
 | GET | `/api/v1/alerts` | `level` (mínimo), `acknowledged`, `category`, `from`, `to`, `page`, `pageSize` |
-| POST | `/api/v1/alerts/{id}/acknowledge` | body `{ "by": "operador" }` |
+| POST | `/api/v1/alerts/{id}/acknowledge` | exige chave com papel `operator` (header `X-Api-Key`); o autor do ACK vem da chave |
 | GET | `/health`, `/openapi/v1.json` (Development) | |
 
 ## Tempo real
 
-Hub `/hubs/space-weather` (`SpaceWeatherHub`, tipado por `ISpaceWeatherClient`):
+Hub `/hubs/space-weather` (`SpaceWeatherHub`, tipado por `ISpaceWeatherClient`; com `RequireKeyForRead` a chave vai em `access_token`):
 
 - `OnNewAlert(AlertDto)` → grupo `all-telemetry`, e também `critical-alerts` se Critical
 - `OnTelemetryUpdated(TelemetryUpdatedIntegrationEvent)` → só os eventos criados/revisados no ciclo + condição composta + checkpoints
@@ -111,10 +120,35 @@ OpenTelemetry (traces + métricas), exporta via OTLP quando `OTEL_EXPORTER_OTLP_
 - `nasa_rate_limit_hits_total` (contador de 429, tag `endpoint`)
 - `alerts_emitted_total` (tags `level`, `category`)
 - extras: `nasa_ingested_records_total`, `outbox_messages_published_total`
-- spans `donki.ingest*`, `neows.ingest` (ActivitySource `SpaceWeather.Ingestion`) + ASP.NET Core/HttpClient. A query string (com `api_key`) é redigida pelo .NET nos spans/logs de HttpClient.
+- `nasa_budget_rejections_total` (chamadas recusadas localmente pelo orçamento de cota)
+- spans `donki.ingest*`, `neows.ingest` (ActivitySource `SpaceWeather.Ingestion`). ASP.NET Core 11, HttpClient e Npgsql emitem traces/métricas
+  nativamente (`Microsoft.AspNetCore`, `System.Net.Http`, `System.Runtime`...), então não há pacotes de instrumentação.
 
-## Limitações conhecidas do MVP / próximos passos
+## Segurança
 
-- `EnsureCreated` em vez de migrations; SQLite (trocar por PostgreSQL + migrations para produção).
-- O `OutboxDispatcher` assume uma única instância processando o outbox (em multi-instância, usar lock/`FOR UPDATE SKIP LOCKED`).
-- Sem autenticação nos endpoints e no hub (o ACK aceita qualquer nome).
+Autenticação por chave de API (`X-Api-Key`, comparação em tempo constante), configurada em `Security:ApiKeys` com papéis `viewer`/`operator`.
+
+- `POST /alerts/{id}/acknowledge` sempre exige `operator`.
+- `Security:RequireKeyForRead=true` passa a exigir `viewer` ou `operator` para os GETs e para o hub (o painel envia a chave do campo CHAVE,
+  guardada só na aba do navegador via `sessionStorage`).
+
+## Execução em várias instâncias
+
+- **Migrations**: EF Core 11 aplica as migrations no startup com lock de migração no banco (ou desative com `Database:MigrateOnStartup=false`
+  e rode `dotnet ef database update` / bundle no pipeline).
+- **Outbox**: cada instância reivindica lotes com `SELECT ... FOR UPDATE SKIP LOCKED` dentro de uma transação, então a mesma mensagem não é publicada duas vezes.
+- **Ingestão**: cada ciclo pega um *advisory lock* do PostgreSQL (`pg_try_advisory_lock`); se outra instância já estiver ingerindo a mesma fonte, o ciclo é pulado.
+- **Tempo real**: use `Messaging:Transport=RabbitMq`; cada instância tem a sua fila exclusiva na exchange fanout e repassa os eventos para os próprios clientes SignalR.
+
+## Recursos do .NET 11 / C# 15 usados
+
+- **Union types** (`union SpaceWeatherIntegrationEvent`, `union UpsertOutcome`) com `switch` exaustivo.
+- **Closed hierarchy** (`closed class SolarEvent`): o compilador garante que os `switch` cobrem CME/GST/FLR.
+- **Extension indexer** (`element["campo"]` nos leitores de JSON da NASA) e extension members (mapeamento para DTOs).
+- **Argumentos em collection expressions** (`[with(StringComparer.Ordinal), ...]`, `[with(capacity: n)]`).
+- ASP.NET Core 11: OpenAPI 3.2, tracing nativo, `ShortCircuit()` no `/health`. Runtime Async ativo por padrão no `net11.0`.
+
+## Limitações conhecidas / próximos passos
+
+- Chaves de API estáticas; para usuários reais, trocar por OIDC/JWT (o hub já aceita token via `access_token`).
+- O painel é servido pela própria API; para CDN/outro domínio, configurar CORS.

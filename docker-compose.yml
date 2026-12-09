@@ -1,16 +1,37 @@
-# docker compose up --build   →  dashboard http://localhost:8080 · RabbitMQ http://localhost:15672 · Aspire dashboard (traces/metrics) http://localhost:18888
+# docker compose up --build
+#   dashboard  http://localhost:8080   (ACK usa a chave definida em OPERATOR_API_KEY)
+#   RabbitMQ   http://localhost:15672  (guest/guest)
+#   Aspire     http://localhost:18888  (traces e métricas OTLP)
+# Escale a API com: docker compose up --build --scale api=2  (remova o mapeamento fixo de porta antes)
 services:
   api:
     build: .
     ports: ["8080:8080"]
     environment:
+      ConnectionStrings__SpaceWeather: Host=postgres;Port=5432;Database=spaceweather;Username=spaceweather;Password=${POSTGRES_PASSWORD:-spaceweather}
       Nasa__ApiKey: ${NASA_API_KEY:-DEMO_KEY}
       Messaging__Transport: RabbitMq
       Messaging__RabbitMq__Uri: amqp://guest:guest@rabbitmq:5672/
+      Security__ApiKeys__0__Name: operator
+      Security__ApiKeys__0__Key: ${OPERATOR_API_KEY:?defina OPERATOR_API_KEY}
+      Security__ApiKeys__0__Roles__0: operator
       OTEL_EXPORTER_OTLP_ENDPOINT: http://aspire:18889
-    volumes: ["swt-data:/data"]
     depends_on:
+      postgres: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
+
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: spaceweather
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-spaceweather}
+      POSTGRES_DB: spaceweather
+    ports: ["5432:5432"]
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U spaceweather"]
+      interval: 5s
+      retries: 20
 
   rabbitmq:
     image: rabbitmq:4-management
@@ -27,4 +48,4 @@ services:
       ASPIRE_DASHBOARD_UNSECURED_ALLOW_ANONYMOUS: "true"
 
 volumes:
-  swt-data:
+  pgdata:

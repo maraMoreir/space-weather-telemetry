@@ -22,23 +22,28 @@ public sealed class NasaApiKeyHandler(IOptionsMonitor<NasaOptions> options) : De
     }
 }
 
-/// <summary>Runs per attempt (inside the resilience pipeline): counts 429s and logs remaining quota.</summary>
-public sealed class RateLimitObserverHandler(SpaceWeatherTelemetry telemetry, ILogger<RateLimitObserverHandler> logger) : DelegatingHandler
+/// <summary>
+/// Runs per attempt (inside the resilience pipeline, so retries are counted too): enforces the local request budget,
+/// counts 429s and tracks the remaining quota reported by api.nasa.gov.
+/// </summary>
+public sealed class RateLimitObserverHandler(SpaceWeatherTelemetry telemetry, NasaRequestBudget budget, ILogger<RateLimitObserverHandler> logger) : DelegatingHandler
 {
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        var response = await base.SendAsync(request, cancellationToken);
         var endpoint = request.RequestUri?.AbsolutePath ?? "unknown";
+        budget.Reserve(endpoint);
+        var response = await base.SendAsync(request, cancellationToken);
 
         if (response.StatusCode == HttpStatusCode.TooManyRequests)
         {
             telemetry.RateLimitHits.Add(1, new KeyValuePair<string, object?>("endpoint", endpoint));
             logger.LogWarning("NASA rate limit hit on {Endpoint}; Retry-After={RetryAfter}", endpoint, response.Headers.RetryAfter);
         }
-        else if (response.Headers.TryGetValues("X-RateLimit-Remaining", out var values) &&
-                 int.TryParse(values.FirstOrDefault(), out var remaining) && remaining < 10)
+        if (response.Headers.TryGetValues("X-RateLimit-Remaining", out var values) &&
+            int.TryParse(values.FirstOrDefault(), out var remaining))
         {
-            logger.LogWarning("NASA API quota low: {Remaining} requests remaining this hour", remaining);
+            budget.Observe(remaining);
+            if (remaining is > 0 and < 10) logger.LogWarning("NASA API quota low: {Remaining} requests remaining", remaining);
         }
         return response;
     }
