@@ -55,7 +55,15 @@ await using (var scope = app.Services.CreateAsyncScope())
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.UseDefaultFiles();
-app.UseStaticFiles();
+app.UseStaticFiles(new StaticFileOptions
+{
+    // The dashboard has no build step: make browsers revalidate HTML/JS/CSS so a deploy (or git pull) shows up on reload.
+    OnPrepareResponse = ctx =>
+    {
+        if (ctx.File.Name.EndsWith(".html") || ctx.File.Name.EndsWith(".js") || ctx.File.Name.EndsWith(".css"))
+            ctx.Context.Response.Headers.CacheControl = "no-cache";
+    },
+});
 app.UseAuthentication();
 app.UseAuthorization();
 
