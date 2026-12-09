@@ -1,8 +1,49 @@
 # Space Weather Telemetry (MVP)
 
+## O que é
+
+O **Space Weather Telemetry** é um painel de monitoramento do **clima espacial**: ele acompanha o que o Sol está fazendo e os
+asteroides que passam perto da Terra, decide se isso representa risco e avisa em tempo real.
+
+"Clima espacial" é o efeito da atividade solar sobre a Terra. Explosões e nuvens de partículas lançadas pelo Sol podem causar
+apagões de rádio, atrapalhar GPS e satélites, sobrecarregar redes elétricas e produzir auroras. Agências como a NASA registram
+esses eventos; este sistema lê esses dados automaticamente, interpreta e transforma em um nível de risco fácil de entender.
+
+### O que ele monitora
+
+| No painel | O que é | Por que importa |
+|---|---|---|
+| **Flares (FLR)** | Explosões de raios-X no Sol, classificadas em A, B, C, M e X (X é a mais forte) | Flares M fortes e X causam apagões de rádio no lado iluminado da Terra em minutos |
+| **Ejeções de massa coronal (CME)** | Nuvens de plasma lançadas pelo Sol, com velocidade e previsão de chegada | Se vierem na direção da Terra, chegam em 1 a 3 dias e podem gerar tempestades geomagnéticas |
+| **Tempestades geomagnéticas (GST)** | Perturbações no campo magnético da Terra, medidas pelo índice **Kp** (0 a 9, escala G1 a G5 da NOAA) | Kp alto afeta satélites, GPS, comunicações e redes elétricas (e traz auroras) |
+| **Objetos próximos da Terra (NEO)** | Asteroides com aproximação nos próximos dias: distância (em distâncias lunares, LD), velocidade e se são considerados potencialmente perigosos (PHA) | Mostra quais passam mais perto e mais rápido. Nenhum alerta significa impacto; é monitoramento de proximidade |
+
+### O que os níveis de risco significam
+
+- **Low**: atividade normal, nada a fazer.
+- **Moderate**: vale acompanhar (ex.: flare M forte, CME vindo na direção da Terra, tempestade G1, asteroide a menos de 1 LD).
+- **High**: evento relevante (ex.: flare classe X, CME rápida direcionada à Terra, tempestade G2–G3, asteroide muito próximo e rápido).
+- **Critical**: combinação severa (ex.: flare forte + CME direcionada à Terra + Kp alto, tempestade G4+, ou asteroide perigoso, rápido e a menos de 1 LD).
+
+Além do risco de cada evento, o sistema calcula uma **condição composta** (o painel 01) olhando as últimas 72 horas em conjunto.
+Quando algo sobe para High ou Critical, ele gera um **alerta**, que aparece na hora no painel e fica no histórico até alguém
+da operação **reconhecer (ACK)**.
+
+### Para quem
+
+Para quem quer acompanhar o clima espacial sem ficar lendo dados brutos da NASA: equipes de operação (rádio, satélites, energia)
+como exemplo de sala de controle, entusiastas de astronomia e auroras, e como projeto de portfólio de back-end em tempo real.
+
+### Como funciona, em uma frase
+
+Um serviço .NET consulta a NASA periodicamente (DONKI e NeoWs), guarda tudo em banco, aplica as regras de risco e envia ao painel
+**apenas o que mudou**, via SignalR. O navegador nunca chama a NASA diretamente e não fica perguntando por atualizações.
+
+## Visão técnica
+
 Monitoramento de clima espacial e objetos próximos à Terra em **ASP.NET Core 11 / C# 15**.
 O back-end ingere dados da NASA (DONKI `CME`, `GST`, `FLR` e NeoWs `feed`/`lookup`), avalia severidade com regras de domínio,
-persiste histórico/alertas e empurra **apenas deltas** via SignalR para um painel em tempo real. O navegador nunca chama a NASA e não faz polling.
+persiste histórico/alertas e empurra **apenas deltas** via SignalR para um painel em tempo real.
 
 ```
 NASA api.nasa.gov ──► Workers (BackgroundService) ──► Domínio (regras + eventos) ──► PostgreSQL (eventos, snapshots, alertas, checkpoints, outbox)
