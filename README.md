@@ -133,6 +133,49 @@ dotnet test   # testes usam SQLite em memória, não precisam de Docker
 
 ## Estrutura
 
+```text
+space-weather-telemetry/
+├── src/
+│   ├── SpaceWeather.Domain/            regras de negócio, sem dependência de framework
+│   │   ├── SolarEvents/                flares, CMEs e tempestades geomagnéticas
+│   │   ├── NearEarthObjects/           asteroides e aproximações da Terra
+│   │   ├── Alerts/                     alertas e reconhecimento pelo operador
+│   │   ├── Risk/                       motor de risco e condição composta
+│   │   ├── ValueObjects/               RiskLevel, FlareClass, KpIndex, OrbitalApproach
+│   │   ├── Events/                     eventos de domínio
+│   │   └── Common/                     raiz de agregado e eventos base
+│   ├── SpaceWeather.Application/       casos de uso e contratos
+│   │   ├── Abstractions/               portas (clientes NASA, barramento, tempo real)
+│   │   ├── Alerts/                     AlertPolicy: quais eventos viram alerta
+│   │   └── Contracts/                  DTOs, eventos de integração e mapeamentos
+│   ├── SpaceWeather.Infrastructure/    tudo que fala com o mundo externo
+│   │   ├── Nasa/                       clientes DONKI e NeoWs, cota e normalização
+│   │   ├── Ingestion/                  workers e serviços de ingestão idempotente
+│   │   ├── Persistence/                EF Core, PostgreSQL e migrations
+│   │   ├── Messaging/                  outbox, barramento em memória e RabbitMQ
+│   │   ├── Coordination/               lock distribuído (advisory lock do Postgres)
+│   │   ├── Queries/                    consultas de leitura da API
+│   │   ├── Observability/              métricas e traces (OpenTelemetry)
+│   │   └── Options/                    configurações tipadas
+│   └── SpaceWeather.Api/               host ASP.NET Core
+│       ├── Endpoints/                  Minimal APIs (/api/v1)
+│       ├── Realtime/                   SpaceWeatherHub (SignalR)
+│       ├── Security/                   JWT/OIDC, papéis e CORS
+│       └── wwwroot/                    painel (HTML, CSS e JS, sem build)
+├── tests/SpaceWeather.Tests/           testes de domínio, infraestrutura e API
+├── tools/nasa-stub/                    simulador da NASA para rodar sem internet
+├── deploy/
+│   ├── keycloak/                       realm de desenvolvimento (usuários de teste)
+│   └── vercel/                         build do painel para a Vercel
+├── docs/screenshots/                   prints usados neste README
+├── docker-compose.yml                  ambiente local completo
+├── Dockerfile                          imagem da API
+├── render.yaml                         deploy da API no Render
+└── vercel.json                         deploy do painel na Vercel
+```
+
+O que cada projeto contém:
+
 | Projeto | Conteúdo |
 |---|---|
 | `SpaceWeather.Domain` | Agregados `SolarEvent` (TPH: `SolarFlare`, `CoronalMassEjection`, `GeomagneticStorm`), `NearEarthObject`, `SpaceWeatherAlert`, `SpaceWeatherCondition`; VOs `RiskLevel`, `FlareClass`, `KpIndex`, `OrbitalApproach`; `SpaceWeatherRiskEngine`; eventos de domínio |
