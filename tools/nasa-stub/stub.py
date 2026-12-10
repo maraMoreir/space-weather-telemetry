@@ -51,9 +51,9 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         gen["n"] += 1
         u = urlparse(self.path); q = parse_qs(u.query)
-        if "api_key" not in q: return self.send(403, {"error": "missing api_key"})
         p = u.path
-        body = {"/DONKI/FLR": flr, "/DONKI/CME": cme, "/DONKI/GST": gst, "/neo/rest/v1/feed": feed}.get(p)
+        if p.startswith("/neo/") and "api_key" not in q: return self.send(403, {"error": "missing api_key"})
+        body = {"/DONKI-API/get/FLR": flr, "/DONKI-API/get/CME": cme, "/DONKI-API/get/GST": gst, "/neo/rest/v1/feed": feed}.get(p)
         if body: return self.send(200, body())
         if p.startswith("/neo/rest/v1/neo/"):
             return self.send(200, {"id": p.rsplit("/", 1)[1], "orbital_data": {"orbit_class": {"orbit_class_type": "APO", "orbit_class_description": "Near-Earth asteroid orbits which cross the Earth's orbit similar to that of 1862 Apollo"}}})

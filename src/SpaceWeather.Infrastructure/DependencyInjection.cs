@@ -43,8 +43,8 @@ public static class DependencyInjection
         services.AddSingleton<NasaRequestBudget>();
         services.AddTransient<NasaApiKeyHandler>();
         services.AddTransient<NasaQuotaHandler>();
-        AddNasaClient<IDonkiClient, DonkiClient>(services, "nasa-donki");
-        AddNasaClient<INeoWsClient, NeoWsClient>(services, "nasa-neows");
+        AddNasaClient<IDonkiClient, DonkiClient>(services, "nasa-donki", nasa => nasa.DonkiBaseUrl, usesApiNasaGov: false);
+        AddNasaClient<INeoWsClient, NeoWsClient>(services, "nasa-neows", nasa => nasa.BaseUrl, usesApiNasaGov: true);
 
         services.AddScoped<DonkiIngestionService>();
         services.AddScoped<NeoWsIngestionService>();
@@ -72,17 +72,22 @@ public static class DependencyInjection
         return services;
     }
 
-    private static void AddNasaClient<TClient, TImplementation>(IServiceCollection services, string pipelineName)
+    /// <summary>
+    /// Registra um cliente HTTP da NASA com timeout, retry e circuit breaker.
+    /// A chave e o controle de cota só valem para o api.nasa.gov; o DONKI fica no CCMC e não usa chave.
+    /// </summary>
+    private static void AddNasaClient<TClient, TImplementation>(
+        IServiceCollection services, string pipelineName, Func<NasaOptions, Uri> baseUrl, bool usesApiNasaGov)
         where TClient : class where TImplementation : class, TClient
     {
         var builder = services.AddHttpClient<TClient, TImplementation>((provider, http) =>
             {
                 var nasaOptions = provider.GetRequiredService<IOptions<NasaOptions>>().Value;
-                http.BaseAddress = nasaOptions.BaseUrl;
+                http.BaseAddress = baseUrl(nasaOptions);
                 http.Timeout = Timeout.InfiniteTimeSpan;
                 http.DefaultRequestHeaders.UserAgent.ParseAdd("SpaceWeatherTelemetry/1.0");
-            })
-            .AddHttpMessageHandler<NasaApiKeyHandler>();
+            });
+        if (usesApiNasaGov) builder.AddHttpMessageHandler<NasaApiKeyHandler>();
         builder.AddResilienceHandler(pipelineName, (pipeline, context) =>
             {
                 var nasaOptions = context.ServiceProvider.GetRequiredService<IOptions<NasaOptions>>().Value;
@@ -105,6 +110,6 @@ public static class DependencyInjection
                     })
                     .AddTimeout(TimeSpan.FromSeconds(nasaOptions.AttemptTimeoutSeconds));
             });
-        builder.AddHttpMessageHandler<NasaQuotaHandler>();
+        if (usesApiNasaGov) builder.AddHttpMessageHandler<NasaQuotaHandler>();
     }
 }

@@ -116,8 +116,10 @@ O `DEMO_KEY` permite ~30 req/hora e ~50 req/dia por IP. Além do retry/circuit b
 o ciclo é marcado como *skipped* no checkpoint (não conta como falha) e a métrica `nasa_budget_rejections_total` sobe. Se a NASA responder
 `X-RateLimit-Remaining: 0`, as chamadas ficam pausadas até a próxima hora. Ajuste em `Nasa:Budget:MaxRequestsPerHour/MaxRequestsPerDay`.
 
-Os intervalos de Development foram ajustados para caber no DEMO_KEY: DONKI a cada 3 h (3 req) e NeoWs a cada 6 h (1 req + até 2 lookups)
-≈ 36 req/dia. Com chave pessoal, use os padrões de `appsettings.json` (DONKI 30 min, NeoWs 3 h).
+A cota vale só para o NeoWs. Desde o fim de 2026 a NASA serve o DONKI pelo CCMC (`https://ccmc.gsfc.nasa.gov/DONKI-API/`,
+configurável em `Nasa:DonkiBaseUrl`), sem chave e fora do `api.nasa.gov`; o antigo `api.nasa.gov/DONKI/...` responde 404.
+Se a NASA responder `429 Too Many Requests` mesmo assim, o ciclo também é marcado como *skipped*.
+Com chave pessoal, use os padrões de `appsettings.json` (DONKI 30 min, NeoWs 3 h).
 
 ### Sem internet / testes locais
 
@@ -125,7 +127,7 @@ Os intervalos de Development foram ajustados para caber no DEMO_KEY: DONKI a cad
 
 ```bash
 python3 tools/nasa-stub/stub.py 9099
-Nasa__BaseUrl=http://127.0.0.1:9099/ Ingestion__Donki__Interval=00:01:00 dotnet run --project src/SpaceWeather.Api
+Nasa__BaseUrl=http://127.0.0.1:9099/ Nasa__DonkiBaseUrl=http://127.0.0.1:9099/DONKI-API/ Ingestion__Donki__Interval=00:01:00 dotnet run --project src/SpaceWeather.Api
 dotnet test   # testes usam SQLite em memória, não precisam de Docker
 ```
 
@@ -137,7 +139,7 @@ dotnet test   # testes usam SQLite em memória, não precisam de Docker
 | `SpaceWeather.Application` | DTOs, eventos de integração (union C# 15 `SpaceWeatherIntegrationEvent`), portas (`IDonkiClient`, `INeoWsClient`, `IIntegrationEventBus`, `IRealtimeNotifier`), `AlertPolicy` |
 | `SpaceWeather.Infrastructure` | Clientes NASA + anti-corrupção + orçamento de cota, EF Core/PostgreSQL + migrations, ingestão idempotente, outbox, InProcess/RabbitMQ, lock distribuído, workers, métricas |
 | `SpaceWeather.Api` | Minimal APIs, `SpaceWeatherHub`, autenticação JWT/OIDC e CORS, OpenTelemetry, painel em `wwwroot` (login OIDC + PKCE) |
-| `tests/SpaceWeather.Tests` | 78 testes (VOs, regras, eventos, normalização/hash, janelas, mapeamento NASA, orçamento de cota, locks, ingestão idempotente, autenticação/autorização e CORS da API) |
+| `tests/SpaceWeather.Tests` | 85 testes (VOs, regras, eventos, normalização/hash, janelas, mapeamento NASA, orçamento de cota, locks, ingestão idempotente, autenticação/autorização e CORS da API) |
 
 ## Ingestão
 

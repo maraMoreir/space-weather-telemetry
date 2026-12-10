@@ -6,6 +6,8 @@ public sealed class NasaOptions
 
     public Uri BaseUrl { get; set; } = new("https://api.nasa.gov/");
 
+    public Uri DonkiBaseUrl { get; set; } = new("https://ccmc.gsfc.nasa.gov/DONKI-API/");
+
     public string ApiKey { get; set; } = string.Empty;
 
     public int AttemptTimeoutSeconds { get; set; } = 20;

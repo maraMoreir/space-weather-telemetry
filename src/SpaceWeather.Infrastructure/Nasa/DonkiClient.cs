@@ -23,7 +23,7 @@ public sealed class DonkiClient(HttpClient http, ILogger<DonkiClient> logger) : 
     private async Task<IReadOnlyList<NasaRecord<T>>> FetchAsync<T>(
         string endpoint, DateOnly start, DateOnly end, Func<JsonElement, (string ExternalId, T Data)?> map, CancellationToken ct)
     {
-        var url = $"DONKI/{endpoint}?startDate={start:yyyy-MM-dd}&endDate={end:yyyy-MM-dd}";
+        var url = $"get/{endpoint}?startDate={start:yyyy-MM-dd}&endDate={end:yyyy-MM-dd}";
         using var response = await http.GetAsync(url, ct);
         response.EnsureSuccessStatusCode();
 

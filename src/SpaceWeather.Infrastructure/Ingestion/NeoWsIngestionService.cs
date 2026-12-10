@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -95,7 +96,7 @@ public sealed class NeoWsIngestionService(
                     stats.CreatedCount, stats.RevisedCount, await db.GetCheckpointSnapshotAsync(ct)));
             }
         }
-        catch (NasaBudgetExceededException ex)
+        catch (Exception ex) when (ex is NasaBudgetExceededException or HttpRequestException { StatusCode: HttpStatusCode.TooManyRequests })
         {
             outcome = "skipped";
             checkpoint.MarkSkipped($"Skipped: {ex.Message}");

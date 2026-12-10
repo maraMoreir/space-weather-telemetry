@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -137,7 +138,7 @@ public sealed class DonkiIngestionService(
 
             checkpoint.MarkSuccess(window.Start, window.End, records.Count);
         }
-        catch (NasaBudgetExceededException ex)
+        catch (Exception ex) when (ex is NasaBudgetExceededException or HttpRequestException { StatusCode: HttpStatusCode.TooManyRequests })
         {
             outcome = "skipped";
             checkpoint.MarkSkipped($"Skipped: {ex.Message}");
