@@ -5,7 +5,7 @@ using SpaceWeather.Domain.ValueObjects;
 namespace SpaceWeather.Domain.Events;
 
 public sealed record CriticalSpaceWeatherDetected(
-    string Source,
+    SolarEventKind? Kind,
     string? ExternalId,
     RiskLevel PreviousLevel,
     IReadOnlyList<string> Factors,

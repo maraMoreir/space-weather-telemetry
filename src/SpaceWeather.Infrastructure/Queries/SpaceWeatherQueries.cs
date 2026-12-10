@@ -15,82 +15,116 @@ public sealed record AlertFilter(RiskLevel? MinLevel, bool? Acknowledged, AlertC
 
 public sealed class SpaceWeatherQueries(SpaceWeatherDbContext db, TimeProvider clock)
 {
+    private const int LatestEventsPerKind = 8;
+    private const int OverviewNeoCount = 25;
+
     public async Task<TelemetryOverviewDto> GetOverviewAsync(CancellationToken ct)
     {
         var now = clock.GetUtcNow().UtcDateTime;
-        var condition = await db.Conditions.AsNoTracking().FirstOrDefaultAsync(c => c.Id == SpaceWeatherCondition.GlobalId, ct);
+        var condition = await db.Conditions.AsNoTracking().FirstOrDefaultAsync(condition => condition.Id == SpaceWeatherCondition.GlobalId, ct);
 
-        async Task<IReadOnlyList<SolarEventDto>> Latest(SolarEventKind kind) =>
-            (await db.SolarEvents.AsNoTracking().Where(e => e.Kind == kind)
-                .OrderByDescending(e => e.StartTimeUtc).Take(8).ToListAsync(ct)).Select(e => e.ToDto()).ToList();
-
-        var neos = (await db.NearEarthObjects.AsNoTracking()
-                .Where(n => n.Approach.ApproachTimeUtc >= now.AddDays(-1))
-                .OrderBy(n => n.Approach.ApproachTimeUtc).Take(200).ToListAsync(ct))
-            .OrderByDescending(n => n.Risk).ThenBy(n => n.Approach.MissDistanceKm).Take(25).Select(n => n.ToDto()).ToList();
+        var yesterday = now.AddDays(-1);
+        var upcomingNeos = await db.NearEarthObjects.AsNoTracking()
+            .Where(neo => neo.Approach.ApproachTimeUtc >= yesterday)
+            .OrderByDescending(neo => neo.Risk)
+            .ThenBy(neo => neo.Approach.MissDistanceKm)
+            .Take(OverviewNeoCount)
+            .ToListAsync(ct);
 
         var weekAgo = now.AddDays(-7);
         var counts = new OverviewCountsDto(
-            await db.Alerts.CountAsync(a => a.AcknowledgedAtUtc == null, ct),
-            await db.Alerts.CountAsync(a => a.AcknowledgedAtUtc == null && a.Level == RiskLevel.Critical, ct),
-            await db.SolarEvents.CountAsync(e => e.StartTimeUtc >= weekAgo, ct),
-            await db.NearEarthObjects.CountAsync(n => n.Approach.ApproachTimeUtc >= now && n.IsPotentiallyHazardous, ct));
+            await db.Alerts.CountAsync(alert => alert.AcknowledgedAtUtc == null, ct),
+            await db.Alerts.CountAsync(alert => alert.AcknowledgedAtUtc == null && alert.Level == RiskLevel.Critical, ct),
+            await db.SolarEvents.CountAsync(solarEvent => solarEvent.StartTimeUtc >= weekAgo, ct),
+            await db.NearEarthObjects.CountAsync(neo => neo.Approach.ApproachTimeUtc >= now && neo.IsPotentiallyHazardous, ct));
 
-        var checkpoints = await db.Checkpoints.AsNoTracking().OrderBy(c => c.Source).ToListAsync(ct);
+        var checkpoints = await db.Checkpoints.AsNoTracking().OrderBy(checkpoint => checkpoint.Source).ToListAsync(ct);
 
         return new TelemetryOverviewDto(
             condition?.ToDto() ?? new ConditionDto(RiskLevel.Low.Name, ["Awaiting first ingestion cycle"], now),
-            new LatestByCategoryDto(await Latest(SolarEventKind.CME), await Latest(SolarEventKind.GST), await Latest(SolarEventKind.FLR), neos),
+            new LatestByCategoryDto(
+                await GetLatestByKindAsync(SolarEventKind.CME, ct),
+                await GetLatestByKindAsync(SolarEventKind.GST, ct),
+                await GetLatestByKindAsync(SolarEventKind.FLR, ct),
+                [.. upcomingNeos.Select(neo => neo.ToDto())]),
             counts,
-            [.. checkpoints.Select(c => new CheckpointDto(c.Source, c.LastWindowStartUtc, c.LastWindowEndUtc, c.LastSuccessAtUtc,
-                c.LastAttemptAtUtc, c.ConsecutiveFailures, c.ItemsLastRun, c.LastError))],
+            [.. checkpoints.Select(checkpoint => new CheckpointDto(
+                checkpoint.Source, checkpoint.LastWindowStartUtc, checkpoint.LastWindowEndUtc, checkpoint.LastSuccessAtUtc,
+                checkpoint.LastAttemptAtUtc, checkpoint.ConsecutiveFailures, checkpoint.ItemsLastRun, checkpoint.LastError))],
             now);
     }
 
-    public async Task<PagedResult<SolarEventDto>> GetSolarEventsAsync(SolarEventFilter f, CancellationToken ct)
+    public async Task<PagedResult<SolarEventDto>> GetSolarEventsAsync(SolarEventFilter filter, CancellationToken ct)
     {
-        var q = db.SolarEvents.AsNoTracking().AsQueryable();
-        if (f.Type is { } type) q = q.Where(e => e.Kind == type);
-        if (f.MinRisk is { } min) q = q.Where(e => AtLeast(min).Contains(e.Risk));
-        if (f.From is { } from) q = q.Where(e => e.StartTimeUtc >= from);
-        if (f.To is { } to) q = q.Where(e => e.StartTimeUtc <= to);
+        var query = db.SolarEvents.AsNoTracking().AsQueryable();
+        if (filter.Type is { } kind) query = query.Where(solarEvent => solarEvent.Kind == kind);
+        if (filter.MinRisk is { } minRisk) query = query.Where(solarEvent => AtLeast(minRisk).Contains(solarEvent.Risk));
+        if (filter.From is { } from) query = query.Where(solarEvent => solarEvent.StartTimeUtc >= from);
+        if (filter.To is { } to) query = query.Where(solarEvent => solarEvent.StartTimeUtc <= to);
 
-        var total = await q.CountAsync(ct);
-        var items = await q.OrderByDescending(e => e.StartTimeUtc).Skip((f.Page - 1) * f.PageSize).Take(f.PageSize).ToListAsync(ct);
-        return new([.. items.Select(e => e.ToDto())], f.Page, f.PageSize, total);
+        var total = await query.CountAsync(ct);
+        var items = await query
+            .OrderByDescending(solarEvent => solarEvent.StartTimeUtc)
+            .Skip((filter.Page - 1) * filter.PageSize)
+            .Take(filter.PageSize)
+            .ToListAsync(ct);
+        return new([.. items.Select(solarEvent => solarEvent.ToDto())], filter.Page, filter.PageSize, total);
     }
 
-    public async Task<PagedResult<NeoDto>> GetNeosAsync(NeoFilter f, CancellationToken ct)
+    public async Task<PagedResult<NeoDto>> GetNeosAsync(NeoFilter filter, CancellationToken ct)
     {
-        var q = db.NearEarthObjects.AsNoTracking().AsQueryable();
-        if (f.MinRisk is { } min) q = q.Where(n => AtLeast(min).Contains(n.Risk));
-        if (f.HazardousOnly == true) q = q.Where(n => n.IsPotentiallyHazardous);
-        if (f.MaxLunarDistance is { } ld)
+        var query = db.NearEarthObjects.AsNoTracking().AsQueryable();
+        if (filter.MinRisk is { } minRisk) query = query.Where(neo => AtLeast(minRisk).Contains(neo.Risk));
+        if (filter.HazardousOnly == true) query = query.Where(neo => neo.IsPotentiallyHazardous);
+        if (filter.MaxLunarDistance is { } maxLunarDistance)
         {
-            var km = ld * OrbitalApproach.KmPerLunarDistance;
-            q = q.Where(n => n.Approach.MissDistanceKm <= km);
+            var maxDistanceKm = maxLunarDistance * OrbitalApproach.KmPerLunarDistance;
+            query = query.Where(neo => neo.Approach.MissDistanceKm <= maxDistanceKm);
         }
-        if (f.From is { } from) q = q.Where(n => n.Approach.ApproachTimeUtc >= from);
-        if (f.To is { } to) q = q.Where(n => n.Approach.ApproachTimeUtc <= to);
+        if (filter.From is { } from) query = query.Where(neo => neo.Approach.ApproachTimeUtc >= from);
+        if (filter.To is { } to) query = query.Where(neo => neo.Approach.ApproachTimeUtc <= to);
 
-        var total = await q.CountAsync(ct);
-        var items = await q.OrderBy(n => n.Approach.ApproachTimeUtc).Skip((f.Page - 1) * f.PageSize).Take(f.PageSize).ToListAsync(ct);
-        return new([.. items.Select(n => n.ToDto())], f.Page, f.PageSize, total);
+        var total = await query.CountAsync(ct);
+        var items = await query
+            .OrderBy(neo => neo.Approach.ApproachTimeUtc)
+            .Skip((filter.Page - 1) * filter.PageSize)
+            .Take(filter.PageSize)
+            .ToListAsync(ct);
+        return new([.. items.Select(neo => neo.ToDto())], filter.Page, filter.PageSize, total);
     }
 
-    public async Task<PagedResult<AlertDto>> GetAlertsAsync(AlertFilter f, CancellationToken ct)
+    public async Task<PagedResult<AlertDto>> GetAlertsAsync(AlertFilter filter, CancellationToken ct)
     {
-        var q = db.Alerts.AsNoTracking().AsQueryable();
-        if (f.MinLevel is { } min) q = q.Where(a => AtLeast(min).Contains(a.Level));
-        if (f.Acknowledged is { } ack) q = ack ? q.Where(a => a.AcknowledgedAtUtc != null) : q.Where(a => a.AcknowledgedAtUtc == null);
-        if (f.Category is { } cat) q = q.Where(a => a.Category == cat);
-        if (f.From is { } from) q = q.Where(a => a.RaisedAtUtc >= from);
-        if (f.To is { } to) q = q.Where(a => a.RaisedAtUtc <= to);
+        var query = db.Alerts.AsNoTracking().AsQueryable();
+        if (filter.MinLevel is { } minLevel) query = query.Where(alert => AtLeast(minLevel).Contains(alert.Level));
+        if (filter.Acknowledged is { } acknowledged)
+        {
+            query = acknowledged
+                ? query.Where(alert => alert.AcknowledgedAtUtc != null)
+                : query.Where(alert => alert.AcknowledgedAtUtc == null);
+        }
+        if (filter.Category is { } category) query = query.Where(alert => alert.Category == category);
+        if (filter.From is { } from) query = query.Where(alert => alert.RaisedAtUtc >= from);
+        if (filter.To is { } to) query = query.Where(alert => alert.RaisedAtUtc <= to);
 
-        var total = await q.CountAsync(ct);
-        var items = await q.OrderByDescending(a => a.RaisedAtUtc).Skip((f.Page - 1) * f.PageSize).Take(f.PageSize).ToListAsync(ct);
-        return new([.. items.Select(a => a.ToDto())], f.Page, f.PageSize, total);
+        var total = await query.CountAsync(ct);
+        var items = await query
+            .OrderByDescending(alert => alert.RaisedAtUtc)
+            .Skip((filter.Page - 1) * filter.PageSize)
+            .Take(filter.PageSize)
+            .ToListAsync(ct);
+        return new([.. items.Select(alert => alert.ToDto())], filter.Page, filter.PageSize, total);
     }
 
-    private static List<RiskLevel> AtLeast(RiskLevel min) => [.. RiskLevel.All.Where(l => l >= min)];
+    private async Task<IReadOnlyList<SolarEventDto>> GetLatestByKindAsync(SolarEventKind kind, CancellationToken ct)
+    {
+        var latest = await db.SolarEvents.AsNoTracking()
+            .Where(solarEvent => solarEvent.Kind == kind)
+            .OrderByDescending(solarEvent => solarEvent.StartTimeUtc)
+            .Take(LatestEventsPerKind)
+            .ToListAsync(ct);
+        return [.. latest.Select(solarEvent => solarEvent.ToDto())];
+    }
+
+    private static List<RiskLevel> AtLeast(RiskLevel minimum) => [.. RiskLevel.All.Where(level => level >= minimum)];
 }

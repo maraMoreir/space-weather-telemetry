@@ -32,6 +32,6 @@ public sealed class SpaceWeatherCondition : AggregateRoot
         Raise(new SpaceWeatherConditionChanged(previous, Level, assessment.Factors));
 
         if (Level == RiskLevel.Critical && previous < RiskLevel.Critical)
-            Raise(new CriticalSpaceWeatherDetected("Composite", null, previous, assessment.Factors, EvaluatedAtUtc));
+            Raise(new CriticalSpaceWeatherDetected(null, null, previous, assessment.Factors, EvaluatedAtUtc));
     }
 }

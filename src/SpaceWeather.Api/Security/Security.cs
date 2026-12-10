@@ -45,6 +45,9 @@ public sealed class CorsSettings
     public int PreflightMaxAgeSeconds { get; set; } = 600;
 }
 
+/// <summary>
+/// Converte os papéis de cada provedor (Keycloak <c>realm_access</c>, Auth0 <c>.../roles</c>) em <see cref="ClaimTypes.Role"/>.
+/// </summary>
 public sealed class RoleClaimsTransformation : IClaimsTransformation
 {
     public Task<ClaimsPrincipal> TransformAsync(ClaimsPrincipal principal)
@@ -52,16 +55,16 @@ public sealed class RoleClaimsTransformation : IClaimsTransformation
         if (principal.Identity is not ClaimsIdentity { IsAuthenticated: true } identity) return Task.FromResult(principal);
 
         var roles = identity.Claims
-            .Where(c => c.Type is "roles" or "role" || c.Type.EndsWith("/roles", StringComparison.Ordinal))
-            .Select(c => c.Value)
+            .Where(claim => claim.Type is "roles" or "role" || claim.Type.EndsWith("/roles", StringComparison.Ordinal))
+            .Select(claim => claim.Value)
             .ToList();
         if (identity.FindFirst("realm_access") is { } realmAccess)
         {
             try
             {
-                using var doc = JsonDocument.Parse(realmAccess.Value);
-                if (doc.RootElement.TryGetProperty("roles", out var arr) && arr.ValueKind == JsonValueKind.Array)
-                    roles.AddRange(arr.EnumerateArray().Select(r => r.GetString()).OfType<string>());
+                using var document = JsonDocument.Parse(realmAccess.Value);
+                if (document.RootElement.TryGetProperty("roles", out var realmRoles) && realmRoles.ValueKind == JsonValueKind.Array)
+                    roles.AddRange(realmRoles.EnumerateArray().Select(role => role.GetString()).OfType<string>());
             }
             catch (JsonException)
             {
@@ -76,26 +79,26 @@ public sealed class RoleClaimsTransformation : IClaimsTransformation
 
 public static class SecurityExtensions
 {
-    public static IServiceCollection AddSpaceWeatherSecurity(this IServiceCollection services, IConfiguration config, IHostEnvironment env)
+    public static IServiceCollection AddSpaceWeatherSecurity(this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)
     {
-        services.Configure<SecurityOptions>(config.GetSection(SecurityOptions.Section));
-        var security = config.GetSection(SecurityOptions.Section).Get<SecurityOptions>() ?? new SecurityOptions();
+        services.Configure<SecurityOptions>(configuration.GetSection(SecurityOptions.Section));
+        var security = configuration.GetSection(SecurityOptions.Section).Get<SecurityOptions>() ?? new SecurityOptions();
 
         services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-            .AddJwtBearer(o =>
+            .AddJwtBearer(jwt =>
             {
-                o.MapInboundClaims = false;
-                o.TokenValidationParameters.NameClaimType = "preferred_username";
-                o.TokenValidationParameters.RoleClaimType = ClaimTypes.Role;
-                o.TokenValidationParameters.ClockSkew = TimeSpan.FromSeconds(30);
-                o.RequireHttpsMetadata = !env.IsDevelopment();
-                o.Events = new JwtBearerEvents
+                jwt.MapInboundClaims = false;
+                jwt.TokenValidationParameters.NameClaimType = "preferred_username";
+                jwt.TokenValidationParameters.RoleClaimType = ClaimTypes.Role;
+                jwt.TokenValidationParameters.ClockSkew = TimeSpan.FromSeconds(30);
+                jwt.RequireHttpsMetadata = !environment.IsDevelopment();
+                jwt.Events = new JwtBearerEvents
                 {
-                    OnMessageReceived = ctx =>
+                    OnMessageReceived = messageContext =>
                     {
-                        var token = ctx.Request.Query["access_token"];
-                        if (!string.IsNullOrEmpty(token) && ctx.HttpContext.Request.Path.StartsWithSegments("/hubs"))
-                            ctx.Token = token;
+                        var token = messageContext.Request.Query["access_token"];
+                        if (!string.IsNullOrEmpty(token) && messageContext.HttpContext.Request.Path.StartsWithSegments("/hubs"))
+                            messageContext.Token = token;
                         return Task.CompletedTask;
                     },
                 };
@@ -103,19 +106,22 @@ public static class SecurityExtensions
         services.AddTransient<IClaimsTransformation, RoleClaimsTransformation>();
 
         services.AddAuthorizationBuilder()
-            .AddPolicy(Policies.Operate, p => p.RequireAuthenticatedUser().RequireRole(Roles.Operator))
-            .AddPolicy(Policies.Read, p =>
+            .AddPolicy(Policies.Operate, policy => policy.RequireAuthenticatedUser().RequireRole(Roles.Operator))
+            .AddPolicy(Policies.Read, policy =>
             {
-                if (security.RequireAuthForRead) p.RequireAuthenticatedUser().RequireRole(Roles.Viewer, Roles.Operator);
-                else p.RequireAssertion(_ => true);
+                if (security.RequireAuthForRead) policy.RequireAuthenticatedUser().RequireRole(Roles.Viewer, Roles.Operator);
+                else policy.RequireAssertion(_ => true);
             });
 
-        var cors = config.GetSection(CorsSettings.Section).Get<CorsSettings>() ?? new CorsSettings();
-        services.AddCors(o => o.AddPolicy(CorsSettings.PolicyName, p =>
+        var cors = configuration.GetSection(CorsSettings.Section).Get<CorsSettings>() ?? new CorsSettings();
+        services.AddCors(corsOptions => corsOptions.AddPolicy(CorsSettings.PolicyName, policy =>
         {
-            var origins = cors.AllowedOrigins.Where(o => !string.IsNullOrWhiteSpace(o)).Select(o => o.Trim().TrimEnd('/')).ToArray();
+            var origins = cors.AllowedOrigins
+                .Where(origin => !string.IsNullOrWhiteSpace(origin))
+                .Select(origin => origin.Trim().TrimEnd('/'))
+                .ToArray();
             if (origins.Length == 0) return;
-            p.WithOrigins(origins)
+            policy.WithOrigins(origins)
              .WithMethods("GET", "POST")
              .WithHeaders("Authorization", "Content-Type", "X-Requested-With", "X-SignalR-User-Agent")
              .SetPreflightMaxAge(TimeSpan.FromSeconds(cors.PreflightMaxAgeSeconds));
@@ -125,15 +131,15 @@ public static class SecurityExtensions
 
     public static IEndpointRouteBuilder MapClientConfig(this IEndpointRouteBuilder app)
     {
-        app.MapGet("/api/v1/client-config", (IOptions<SecurityOptions> o) => TypedResults.Ok(new
+        app.MapGet("/api/v1/client-config", (IOptions<SecurityOptions> securityOptions) => TypedResults.Ok(new
             {
                 auth = new
                 {
-                    authority = o.Value.Dashboard.Authority,
-                    clientId = o.Value.Dashboard.ClientId,
-                    scope = o.Value.Dashboard.Scope,
-                    audience = o.Value.Dashboard.Audience,
-                    requireAuthForRead = o.Value.RequireAuthForRead,
+                    authority = securityOptions.Value.Dashboard.Authority,
+                    clientId = securityOptions.Value.Dashboard.ClientId,
+                    scope = securityOptions.Value.Dashboard.Scope,
+                    audience = securityOptions.Value.Dashboard.Audience,
+                    requireAuthForRead = securityOptions.Value.RequireAuthForRead,
                 },
             }))
             .AllowAnonymous()

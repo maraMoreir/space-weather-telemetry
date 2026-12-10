@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using SpaceWeather.Application.Abstractions;
@@ -10,6 +9,8 @@ namespace SpaceWeather.Infrastructure.Nasa;
 
 public sealed class DonkiClient(HttpClient http, ILogger<DonkiClient> logger) : IDonkiClient
 {
+    private static readonly string[] KpForecastFields = ["kp_18", "kp_90", "kp_135", "kp_180"];
+
     public Task<IReadOnlyList<NasaRecord<SolarFlareData>>> GetFlaresAsync(DateOnly start, DateOnly end, CancellationToken ct) =>
         FetchAsync("FLR", start, end, MapFlare, ct);
 
@@ -20,7 +21,7 @@ public sealed class DonkiClient(HttpClient http, ILogger<DonkiClient> logger) : 
         FetchAsync("GST", start, end, MapStorm, ct);
 
     private async Task<IReadOnlyList<NasaRecord<T>>> FetchAsync<T>(
-        string endpoint, DateOnly start, DateOnly end, Func<JsonElement, (string Id, T Data)?> map, CancellationToken ct)
+        string endpoint, DateOnly start, DateOnly end, Func<JsonElement, (string ExternalId, T Data)?> map, CancellationToken ct)
     {
         var url = $"DONKI/{endpoint}?startDate={start:yyyy-MM-dd}&endDate={end:yyyy-MM-dd}";
         using var response = await http.GetAsync(url, ct);
@@ -29,17 +30,17 @@ public sealed class DonkiClient(HttpClient http, ILogger<DonkiClient> logger) : 
         var body = await response.Content.ReadAsStringAsync(ct);
         if (string.IsNullOrWhiteSpace(body)) return [];
 
-        using var doc = JsonDocument.Parse(body);
-        if (doc.RootElement.ValueKind != JsonValueKind.Array) return [];
+        using var document = JsonDocument.Parse(body);
+        if (document.RootElement.ValueKind != JsonValueKind.Array) return [];
 
-        List<NasaRecord<T>> result = [with(capacity: doc.RootElement.GetArrayLength())];
-        foreach (var item in doc.RootElement.EnumerateArray())
+        List<NasaRecord<T>> result = [with(capacity: document.RootElement.GetArrayLength())];
+        foreach (var item in document.RootElement.EnumerateArray())
         {
             try
             {
                 if (map(item) is not { } mapped) continue;
                 var (json, hash) = PayloadNormalizer.Normalize(item);
-                result.Add(new NasaRecord<T>(mapped.Id, mapped.Data, json, hash));
+                result.Add(new NasaRecord<T>(mapped.ExternalId, mapped.Data, json, hash));
             }
             catch (Exception ex) when (ex is FormatException or InvalidOperationException or ArgumentException)
             {
@@ -49,64 +50,73 @@ public sealed class DonkiClient(HttpClient http, ILogger<DonkiClient> logger) : 
         return result;
     }
 
-    internal static (string, SolarFlareData)? MapFlare(JsonElement e)
+    internal static (string ExternalId, SolarFlareData Data)? MapFlare(JsonElement flare)
     {
-        if (e.Str("flrID") is not { } id || e.Time("beginTime") is not { } begin) return null;
-        if (!FlareClass.TryParse(e.Str("classType"), out var fc)) return null;
-        return (id, new SolarFlareData(
-            id, begin, e.Time("peakTime"), e.Time("endTime"), fc,
-            e.Str("sourceLocation"), (int?)e.Num("activeRegionNum"), e.Str("link"), e.LinkedIds()));
+        if (flare.GetStringOrNull("flrID") is not { } flareId || flare.GetUtcDateTimeOrNull("beginTime") is not { } beginTime) return null;
+        if (!FlareClass.TryParse(flare.GetStringOrNull("classType"), out var flareClass)) return null;
+        return (flareId, new SolarFlareData(
+            flareId, beginTime, flare.GetUtcDateTimeOrNull("peakTime"), flare.GetUtcDateTimeOrNull("endTime"), flareClass,
+            flare.GetStringOrNull("sourceLocation"), (int?)flare.GetNumberOrNull("activeRegionNum"), flare.GetStringOrNull("link"),
+            flare.GetLinkedActivityIds()));
     }
 
-    internal static (string, CmeData)? MapCme(JsonElement e)
+    internal static (string ExternalId, CmeData Data)? MapCme(JsonElement cme)
     {
-        if (e.Str("activityID") is not { } id || e.Time("startTime") is not { } start) return null;
+        if (cme.GetStringOrNull("activityID") is not { } activityId || cme.GetUtcDateTimeOrNull("startTime") is not { } startTime) return null;
 
-        var analyses = e.Arr("cmeAnalyses").ToList();
-        var best = analyses.FirstOrDefault(a => a.Bool("isMostAccurate"));
-        if (best.ValueKind == JsonValueKind.Undefined) best = analyses.LastOrDefault();
+        var analyses = cme.EnumerateArrayOrEmpty("cmeAnalyses").ToList();
+        var primaryAnalysis = analyses.FirstOrDefault(analysis => analysis.IsTrue("isMostAccurate"));
+        if (primaryAnalysis.ValueKind == JsonValueKind.Undefined) primaryAnalysis = analyses.LastOrDefault();
 
-        double? speed = null, halfAngle = null, lat = null, lon = null;
-        string? type = null;
-        var earthDirected = false;
-        DateTime? eta = null;
-        double? predictedKp = null;
+        double? speed = null, halfAngle = null, latitude = null, longitude = null;
+        string? analysisType = null;
+        var isEarthDirected = false;
+        DateTime? earliestShockArrival = null;
+        double? highestPredictedKp = null;
 
-        if (best.ValueKind == JsonValueKind.Object)
+        if (primaryAnalysis.ValueKind == JsonValueKind.Object)
         {
-            speed = best.Num("speed");
-            halfAngle = best.Num("halfAngle");
-            lat = best.Num("latitude");
-            lon = best.Num("longitude");
-            type = best.Str("type");
+            speed = primaryAnalysis.GetNumberOrNull("speed");
+            halfAngle = primaryAnalysis.GetNumberOrNull("halfAngle");
+            latitude = primaryAnalysis.GetNumberOrNull("latitude");
+            longitude = primaryAnalysis.GetNumberOrNull("longitude");
+            analysisType = primaryAnalysis.GetStringOrNull("type");
 
-            foreach (var enlil in best.Arr("enlilList"))
+            foreach (var enlilModel in primaryAnalysis.EnumerateArrayOrEmpty("enlilList"))
             {
-                var arrival = enlil.Time("estimatedShockArrivalTime");
-                if (enlil.Bool("isEarthGB") || arrival is not null)
+                var shockArrival = enlilModel.GetUtcDateTimeOrNull("estimatedShockArrivalTime");
+                if (enlilModel.IsTrue("isEarthGB") || shockArrival is not null)
                 {
-                    earthDirected = true;
-                    if (arrival is { } a && (eta is null || a < eta)) eta = a;
+                    isEarthDirected = true;
+                    if (shockArrival is { } arrival && (earliestShockArrival is null || arrival < earliestShockArrival))
+                        earliestShockArrival = arrival;
                 }
-                foreach (var k in new[] { "kp_18", "kp_90", "kp_135", "kp_180" })
-                    if (enlil.Num(k) is { } kp && kp > (predictedKp ?? 0)) predictedKp = kp;
+                foreach (var kpField in KpForecastFields)
+                {
+                    if (enlilModel.GetNumberOrNull(kpField) is { } kp && kp > (highestPredictedKp ?? 0))
+                        highestPredictedKp = kp;
+                }
             }
         }
 
-        return (id, new CmeData(
-            id, start, speed, halfAngle, lat, lon, type, earthDirected, eta,
-            predictedKp is { } p ? new KpIndex(Math.Clamp(p, 0, 9)) : null,
-            e.Str("note"), e.Str("sourceLocation"), (int?)e.Num("activeRegionNum"), e.Str("link"), e.LinkedIds()));
+        return (activityId, new CmeData(
+            activityId, startTime, speed, halfAngle, latitude, longitude, analysisType, isEarthDirected, earliestShockArrival,
+            highestPredictedKp is { } predictedKp ? new KpIndex(Math.Clamp(predictedKp, 0, 9)) : null,
+            cme.GetStringOrNull("note"), cme.GetStringOrNull("sourceLocation"), (int?)cme.GetNumberOrNull("activeRegionNum"),
+            cme.GetStringOrNull("link"), cme.GetLinkedActivityIds()));
     }
 
-    internal static (string, GeomagneticStormData)? MapStorm(JsonElement e)
+    internal static (string ExternalId, GeomagneticStormData Data)? MapStorm(JsonElement storm)
     {
-        if (e.Str("gstID") is not { } id || e.Time("startTime") is not { } start) return null;
-        var readings = e.Arr("allKpIndex")
-            .Select(k => (Time: k.Time("observedTime"), Kp: k.Num("kpIndex"), Source: k.Str("source")))
-            .Where(k => k.Time is not null && k.Kp is not null)
-            .Select(k => new KpReading(k.Time!.Value, k.Kp!.Value, k.Source))
+        if (storm.GetStringOrNull("gstID") is not { } stormId || storm.GetUtcDateTimeOrNull("startTime") is not { } startTime) return null;
+        var readings = storm.EnumerateArrayOrEmpty("allKpIndex")
+            .Select(kpEntry => (
+                ObservedAt: kpEntry.GetUtcDateTimeOrNull("observedTime"),
+                Kp: kpEntry.GetNumberOrNull("kpIndex"),
+                Source: kpEntry.GetStringOrNull("source")))
+            .Where(reading => reading.ObservedAt is not null && reading.Kp is not null)
+            .Select(reading => new KpReading(reading.ObservedAt!.Value, reading.Kp!.Value, reading.Source))
             .ToList();
-        return (id, new GeomagneticStormData(id, start, readings, e.Str("link"), e.LinkedIds()));
+        return (stormId, new GeomagneticStormData(stormId, startTime, readings, storm.GetStringOrNull("link"), storm.GetLinkedActivityIds()));
     }
 }

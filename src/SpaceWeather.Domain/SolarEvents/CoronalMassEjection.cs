@@ -21,6 +21,8 @@ public sealed record CmeData(
 
 public sealed class CoronalMassEjection : SolarEvent
 {
+    private const int MaxNoteLength = 1000;
+
     private CoronalMassEjection() { }
 
     private CoronalMassEjection(CmeData data, string payloadHash)
@@ -55,7 +57,7 @@ public sealed class CoronalMassEjection : SolarEvent
         IsEarthDirected = data.IsEarthDirected;
         EstimatedShockArrivalUtc = data.EstimatedShockArrivalUtc;
         PredictedKp = data.PredictedKp;
-        Note = data.Note is { Length: > 1000 } n ? n[..1000] : data.Note;
+        Note = data.Note is { Length: > MaxNoteLength } note ? note[..MaxNoteLength] : data.Note;
         SetCommon(data.SourceLocation, data.ActiveRegion, data.Link, data.LinkedEventIds);
     }
 }

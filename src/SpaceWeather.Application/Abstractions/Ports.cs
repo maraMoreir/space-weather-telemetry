@@ -29,6 +29,6 @@ public interface IIntegrationEventBus
 public interface IRealtimeNotifier
 {
     Task NewAlertAsync(AlertDto alert, CancellationToken ct);
-    Task AlertAcknowledgedAsync(AlertAcknowledgedIntegrationEvent ack, CancellationToken ct);
+    Task AlertAcknowledgedAsync(AlertAcknowledgedIntegrationEvent acknowledged, CancellationToken ct);
     Task TelemetryUpdatedAsync(TelemetryUpdatedIntegrationEvent update, CancellationToken ct);
 }

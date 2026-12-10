@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using SpaceWeather.Application.Alerts;
 using SpaceWeather.Application.Contracts;
 using SpaceWeather.Domain.Alerts;
@@ -16,6 +17,8 @@ namespace SpaceWeather.Infrastructure.Persistence;
 
 public sealed class SpaceWeatherDbContext(DbContextOptions<SpaceWeatherDbContext> options, OutboxSignal? outboxSignal = null) : DbContext(options)
 {
+    private const int MaxDispatchPasses = 10;
+
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     public DbSet<SolarEvent> SolarEvents => Set<SolarEvent>();
@@ -26,7 +29,7 @@ public sealed class SpaceWeatherDbContext(DbContextOptions<SpaceWeatherDbContext
     public DbSet<IngestionCheckpoint> Checkpoints => Set<IngestionCheckpoint>();
     public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
 
-    public void Enqueue(IntegrationEvent integrationEvent) =>
+    public void AddToOutbox(IntegrationEvent integrationEvent) =>
         OutboxMessages.Add(new OutboxMessage
         {
             Id = integrationEvent.Id,
@@ -35,48 +38,55 @@ public sealed class SpaceWeatherDbContext(DbContextOptions<SpaceWeatherDbContext
             OccurredAtUtc = integrationEvent.OccurredAtUtc,
         });
 
-    public IReadOnlyList<CheckpointDto> CheckpointSnapshot()
+    public async Task<IReadOnlyList<CheckpointDto>> GetCheckpointSnapshotAsync(CancellationToken ct)
     {
-        Checkpoints.Load();
-        return [.. Checkpoints.Local.OrderBy(c => c.Source).Select(c => new CheckpointDto(c.Source, c.LastWindowStartUtc, c.LastWindowEndUtc,
-            c.LastSuccessAtUtc, c.LastAttemptAtUtc, c.ConsecutiveFailures, c.ItemsLastRun, c.LastError))];
+        await Checkpoints.LoadAsync(ct);
+        return [.. Checkpoints.Local
+            .OrderBy(checkpoint => checkpoint.Source)
+            .Select(checkpoint => new CheckpointDto(
+                checkpoint.Source, checkpoint.LastWindowStartUtc, checkpoint.LastWindowEndUtc,
+                checkpoint.LastSuccessAtUtc, checkpoint.LastAttemptAtUtc,
+                checkpoint.ConsecutiveFailures, checkpoint.ItemsLastRun, checkpoint.LastError))];
     }
 
-    public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Antes de gravar, converte os eventos de domínio em alertas e mensagens de outbox, na mesma transação.
+    /// </summary>
+    public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
     {
         DispatchDomainEvents();
-        var hasOutboxWork = ChangeTracker.Entries<OutboxMessage>().Any(e => e.State == EntityState.Added);
-        var written = await base.SaveChangesAsync(cancellationToken);
+        var hasOutboxWork = ChangeTracker.Entries<OutboxMessage>().Any(entry => entry.State == EntityState.Added);
+        var written = await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
         if (hasOutboxWork && Database.CurrentTransaction is null) outboxSignal?.Notify();
         return written;
     }
 
-    public override int SaveChanges() => throw new NotSupportedException("Use SaveChangesAsync.");
+    public override int SaveChanges(bool acceptAllChangesOnSuccess) => throw new NotSupportedException("Use SaveChangesAsync.");
 
     private void DispatchDomainEvents()
     {
-        for (var guard = 0; guard < 10; guard++)
+        for (var pass = 0; pass < MaxDispatchPasses; pass++)
         {
             var aggregates = ChangeTracker.Entries<IHasDomainEvents>()
-                .Select(e => e.Entity)
-                .Where(e => e.DomainEvents.Count > 0)
+                .Select(entry => entry.Entity)
+                .Where(aggregate => aggregate.DomainEvents.Count > 0)
                 .ToList();
             if (aggregates.Count == 0) return;
 
-            var events = aggregates.SelectMany(a => a.DomainEvents).ToList();
-            aggregates.ForEach(a => a.ClearDomainEvents());
+            var domainEvents = aggregates.SelectMany(aggregate => aggregate.DomainEvents).ToList();
+            aggregates.ForEach(aggregate => aggregate.ClearDomainEvents());
 
-            foreach (var domainEvent in events)
+            foreach (var domainEvent in domainEvents)
             {
-                if (AlertPolicy.ToAlert(domainEvent) is { } alert) Alerts.Add(alert);
+                if (AlertPolicy.ToAlert(domainEvent) is { } newAlert) Alerts.Add(newAlert);
 
                 switch (domainEvent)
                 {
-                    case SpaceWeatherAlertRaised raised when Alerts.Local.FirstOrDefault(a => a.Id == raised.AlertId) is { } a:
-                        Enqueue(new AlertRaisedIntegrationEvent(a.ToDto()));
+                    case SpaceWeatherAlertRaised raised when FindTrackedAlert(raised.AlertId) is { } alert:
+                        AddToOutbox(new AlertRaisedIntegrationEvent(alert.ToDto()));
                         break;
-                    case SpaceWeatherAlertAcknowledged ack when Alerts.Local.FirstOrDefault(a => a.Id == ack.AlertId) is { } a:
-                        Enqueue(new AlertAcknowledgedIntegrationEvent(a.Id, ack.AcknowledgedBy, a.AcknowledgedAtUtc!.Value));
+                    case SpaceWeatherAlertAcknowledged acknowledged when FindTrackedAlert(acknowledged.AlertId) is { } alert:
+                        AddToOutbox(new AlertAcknowledgedIntegrationEvent(alert.Id, acknowledged.AcknowledgedBy, alert.AcknowledgedAtUtc!.Value));
                         break;
                 }
             }
@@ -84,98 +94,100 @@ public sealed class SpaceWeatherDbContext(DbContextOptions<SpaceWeatherDbContext
         throw new InvalidOperationException("Domain event dispatch did not converge.");
     }
 
-    protected override void OnModelCreating(ModelBuilder b)
+    private SpaceWeatherAlert? FindTrackedAlert(Guid alertId) => Alerts.Local.FirstOrDefault(alert => alert.Id == alertId);
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        var risk = b.Entity<SolarEvent>();
-        risk.ToTable("SolarEvents");
-        risk.HasKey(e => e.Id);
-        risk.HasDiscriminator(e => e.Kind)
+        var solarEvent = modelBuilder.Entity<SolarEvent>();
+        solarEvent.ToTable("SolarEvents");
+        solarEvent.HasKey(entity => entity.Id);
+        solarEvent.HasDiscriminator(entity => entity.Kind)
             .HasValue<SolarFlare>(SolarEventKind.FLR)
             .HasValue<CoronalMassEjection>(SolarEventKind.CME)
             .HasValue<GeomagneticStorm>(SolarEventKind.GST);
-        risk.Property(e => e.Kind).HasConversion<string>().HasMaxLength(8);
-        risk.HasIndex(e => new { e.Kind, e.ExternalId }).IsUnique();
-        risk.HasIndex(e => e.StartTimeUtc);
-        risk.HasIndex(e => e.Risk);
-        risk.Property(e => e.ExternalId).HasMaxLength(128);
-        risk.Property(e => e.PayloadHash).HasMaxLength(64);
-        risk.Property(e => e.Risk).HasConversion(RiskConverter);
-        risk.Property(e => e.RiskFactors).HasConversion(JsonListConverter<string>(), ListComparer<string>());
-        risk.Property(e => e.LinkedEventIds).HasConversion(JsonListConverter<string>(), ListComparer<string>());
-        risk.Ignore(e => e.DomainEvents);
+        solarEvent.Property(entity => entity.Kind).HasConversion<string>().HasMaxLength(8);
+        solarEvent.HasIndex(entity => new { entity.Kind, entity.ExternalId }).IsUnique();
+        solarEvent.HasIndex(entity => entity.StartTimeUtc);
+        solarEvent.HasIndex(entity => entity.Risk);
+        solarEvent.Property(entity => entity.ExternalId).HasMaxLength(128);
+        solarEvent.Property(entity => entity.PayloadHash).HasMaxLength(64);
+        solarEvent.Property(entity => entity.Risk).HasConversion(RiskConverter);
+        solarEvent.Property(entity => entity.RiskFactors).HasConversion(JsonListConverter<string>(), ListComparer<string>());
+        solarEvent.Property(entity => entity.LinkedEventIds).HasConversion(JsonListConverter<string>(), ListComparer<string>());
+        solarEvent.Ignore(entity => entity.DomainEvents);
 
-        b.Entity<SolarFlare>().Property(e => e.FlareClass)
-            .HasConversion(v => v.ToString(), v => FlareClass.Parse(v)).HasColumnName("FlareClass").HasMaxLength(8);
-        b.Entity<CoronalMassEjection>().Property(e => e.PredictedKp)
-            .HasConversion(v => v.HasValue ? v.Value.Value : (double?)null, v => v.HasValue ? new KpIndex(v.Value) : null);
-        b.Entity<GeomagneticStorm>(g =>
+        modelBuilder.Entity<SolarFlare>().Property(entity => entity.FlareClass)
+            .HasConversion(flareClass => flareClass.ToString(), text => FlareClass.Parse(text)).HasColumnName("FlareClass").HasMaxLength(8);
+        modelBuilder.Entity<CoronalMassEjection>().Property(entity => entity.PredictedKp)
+            .HasConversion(kp => kp.HasValue ? kp.Value.Value : (double?)null, value => value.HasValue ? new KpIndex(value.Value) : null);
+        modelBuilder.Entity<GeomagneticStorm>(storm =>
         {
-            g.Property(e => e.MaxKp).HasConversion(v => v.Value, v => new KpIndex(v));
-            g.Property(e => e.KpReadings).HasConversion(JsonListConverter<KpReading>(), ListComparer<KpReading>());
+            storm.Property(entity => entity.MaxKp).HasConversion(kp => kp.Value, value => new KpIndex(value));
+            storm.Property(entity => entity.KpReadings).HasConversion(JsonListConverter<KpReading>(), ListComparer<KpReading>());
         });
 
-        b.Entity<NearEarthObject>(n =>
+        modelBuilder.Entity<NearEarthObject>(neo =>
         {
-            n.ToTable("NearEarthObjects");
-            n.HasKey(e => e.Id);
-            n.HasIndex(e => e.ExternalId).IsUnique();
-            n.HasIndex(e => e.Risk);
-            n.Property(e => e.ExternalId).HasMaxLength(32);
-            n.Property(e => e.Risk).HasConversion(RiskConverter);
-            n.Property(e => e.RiskFactors).HasConversion(JsonListConverter<string>(), ListComparer<string>());
-            n.OwnsOne(e => e.Approach, a =>
+            neo.ToTable("NearEarthObjects");
+            neo.HasKey(entity => entity.Id);
+            neo.HasIndex(entity => entity.ExternalId).IsUnique();
+            neo.HasIndex(entity => entity.Risk);
+            neo.Property(entity => entity.ExternalId).HasMaxLength(32);
+            neo.Property(entity => entity.Risk).HasConversion(RiskConverter);
+            neo.Property(entity => entity.RiskFactors).HasConversion(JsonListConverter<string>(), ListComparer<string>());
+            neo.OwnsOne(entity => entity.Approach, approachBuilder =>
             {
-                a.Property(p => p.ApproachTimeUtc).HasColumnName("ApproachTimeUtc");
-                a.Property(p => p.MissDistanceKm).HasColumnName("MissDistanceKm");
-                a.Property(p => p.RelativeVelocityKmS).HasColumnName("RelativeVelocityKmS");
-                a.Property(p => p.IsPotentiallyHazardous).HasColumnName("ApproachIsHazardous");
-                a.HasIndex(p => p.ApproachTimeUtc);
+                approachBuilder.Property(entity => entity.ApproachTimeUtc).HasColumnName("ApproachTimeUtc");
+                approachBuilder.Property(entity => entity.MissDistanceKm).HasColumnName("MissDistanceKm");
+                approachBuilder.Property(entity => entity.RelativeVelocityKmS).HasColumnName("RelativeVelocityKmS");
+                approachBuilder.Property(entity => entity.IsPotentiallyHazardous).HasColumnName("ApproachIsHazardous");
+                approachBuilder.HasIndex(entity => entity.ApproachTimeUtc);
             });
-            n.Navigation(e => e.Approach).IsRequired();
-            n.Ignore(e => e.DomainEvents);
-            n.Ignore(e => e.EstimatedDiameterMeanMeters);
+            neo.Navigation(entity => entity.Approach).IsRequired();
+            neo.Ignore(entity => entity.DomainEvents);
+            neo.Ignore(entity => entity.EstimatedDiameterMeanMeters);
         });
 
-        b.Entity<SpaceWeatherAlert>(a =>
+        modelBuilder.Entity<SpaceWeatherAlert>(alert =>
         {
-            a.ToTable("Alerts");
-            a.HasKey(e => e.Id);
-            a.Property(e => e.Level).HasConversion(RiskConverter);
-            a.Property(e => e.Category).HasConversion<string>().HasMaxLength(32);
-            a.Property(e => e.Factors).HasConversion(JsonListConverter<string>(), ListComparer<string>());
-            a.HasIndex(e => e.RaisedAtUtc);
-            a.HasIndex(e => e.Level);
-            a.Ignore(e => e.DomainEvents);
-            a.Ignore(e => e.IsAcknowledged);
+            alert.ToTable("Alerts");
+            alert.HasKey(entity => entity.Id);
+            alert.Property(entity => entity.Level).HasConversion(RiskConverter);
+            alert.Property(entity => entity.Category).HasConversion<string>().HasMaxLength(32);
+            alert.Property(entity => entity.Factors).HasConversion(JsonListConverter<string>(), ListComparer<string>());
+            alert.HasIndex(entity => entity.RaisedAtUtc);
+            alert.HasIndex(entity => entity.Level);
+            alert.Ignore(entity => entity.DomainEvents);
+            alert.Ignore(entity => entity.IsAcknowledged);
         });
 
-        b.Entity<SpaceWeatherCondition>(c =>
+        modelBuilder.Entity<SpaceWeatherCondition>(condition =>
         {
-            c.ToTable("Conditions");
-            c.HasKey(e => e.Id);
-            c.Property(e => e.Level).HasConversion(RiskConverter);
-            c.Property(e => e.Factors).HasConversion(JsonListConverter<string>(), ListComparer<string>());
-            c.Ignore(e => e.DomainEvents);
+            condition.ToTable("Conditions");
+            condition.HasKey(entity => entity.Id);
+            condition.Property(entity => entity.Level).HasConversion(RiskConverter);
+            condition.Property(entity => entity.Factors).HasConversion(JsonListConverter<string>(), ListComparer<string>());
+            condition.Ignore(entity => entity.DomainEvents);
         });
 
-        b.Entity<RawSnapshot>(r =>
+        modelBuilder.Entity<RawSnapshot>(snapshot =>
         {
-            r.ToTable("RawSnapshots");
-            r.HasKey(e => e.Id);
-            r.HasIndex(e => new { e.Source, e.ExternalId, e.PayloadHash }).IsUnique();
+            snapshot.ToTable("RawSnapshots");
+            snapshot.HasKey(entity => entity.Id);
+            snapshot.HasIndex(entity => new { entity.Source, entity.ExternalId, entity.PayloadHash }).IsUnique();
         });
 
-        b.Entity<IngestionCheckpoint>(c =>
+        modelBuilder.Entity<IngestionCheckpoint>(checkpoint =>
         {
-            c.ToTable("IngestionCheckpoints");
-            c.HasKey(e => e.Source);
+            checkpoint.ToTable("IngestionCheckpoints");
+            checkpoint.HasKey(entity => entity.Source);
         });
 
-        b.Entity<OutboxMessage>(o =>
+        modelBuilder.Entity<OutboxMessage>(outbox =>
         {
-            o.ToTable("OutboxMessages");
-            o.HasKey(e => e.Id);
-            o.HasIndex(e => new { e.ProcessedAtUtc, e.OccurredAtUtc });
+            outbox.ToTable("OutboxMessages");
+            outbox.HasKey(entity => entity.Id);
+            outbox.HasIndex(entity => new { entity.ProcessedAtUtc, entity.OccurredAtUtc });
         });
     }
 
@@ -185,20 +197,23 @@ public sealed class SpaceWeatherDbContext(DbContextOptions<SpaceWeatherDbContext
         configurationBuilder.Properties<DateTime?>().HaveConversion<NullableUtcDateTimeConverter>();
     }
 
-    private static readonly Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<RiskLevel, int> RiskConverter =
-        new(v => v.Severity, v => RiskLevel.FromSeverity(v));
+    private static readonly ValueConverter<RiskLevel, int> RiskConverter =
+        new(level => level.Severity, severity => RiskLevel.FromSeverity(severity));
 
-    private static Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<List<T>, string> JsonListConverter<T>() =>
-        new(v => JsonSerializer.Serialize(v, Json), v => JsonSerializer.Deserialize<List<T>>(v, Json) ?? new List<T>());
+    private static ValueConverter<List<T>, string> JsonListConverter<T>() =>
+        new(list => JsonSerializer.Serialize(list, Json), json => JsonSerializer.Deserialize<List<T>>(json, Json) ?? new List<T>());
 
     private static ValueComparer<List<T>> ListComparer<T>() =>
-        new((a, b) => a!.SequenceEqual(b!), v => v.Aggregate(0, (h, i) => HashCode.Combine(h, i)), v => v.ToList());
+        new(
+            (left, right) => left!.SequenceEqual(right!),
+            list => list.Aggregate(0, (hash, item) => HashCode.Combine(hash, item)),
+            list => list.ToList());
 }
 
-internal sealed class UtcDateTimeConverter() : Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<DateTime, DateTime>(
-    v => v.Kind == DateTimeKind.Utc ? v : v.ToUniversalTime(),
-    v => DateTime.SpecifyKind(v, DateTimeKind.Utc));
+internal sealed class UtcDateTimeConverter() : ValueConverter<DateTime, DateTime>(
+    value => value.Kind == DateTimeKind.Utc ? value : value.ToUniversalTime(),
+    value => DateTime.SpecifyKind(value, DateTimeKind.Utc));
 
-internal sealed class NullableUtcDateTimeConverter() : Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<DateTime?, DateTime?>(
-    v => v.HasValue ? (v.Value.Kind == DateTimeKind.Utc ? v : v.Value.ToUniversalTime()) : v,
-    v => v.HasValue ? DateTime.SpecifyKind(v.Value, DateTimeKind.Utc) : v);
+internal sealed class NullableUtcDateTimeConverter() : ValueConverter<DateTime?, DateTime?>(
+    value => value.HasValue ? (value.Value.Kind == DateTimeKind.Utc ? value : value.Value.ToUniversalTime()) : value,
+    value => value.HasValue ? DateTime.SpecifyKind(value.Value, DateTimeKind.Utc) : value);

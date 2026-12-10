@@ -7,46 +7,53 @@ namespace SpaceWeather.Application.Contracts;
 
 public static class Mapping
 {
-    extension(SolarEvent e)
+    extension(SolarEvent solarEvent)
     {
         public SolarEventDto ToDto()
         {
-            var flare = e as SolarFlare;
-            var cme = e as CoronalMassEjection;
-            var gst = e as GeomagneticStorm;
-            var summary = e switch
-            {
-                SolarFlare f => $"{f.FlareClass} flare" + (f.ActiveRegion is { } ar ? $" from AR{ar}" : "") + (f.SourceLocation is { } s ? $" @ {s}" : ""),
-                CoronalMassEjection c => $"CME {(c.SpeedKmS is { } sp ? $"{sp:0} km/s" : "speed n/a")}{(c.IsEarthDirected ? " · Earth-directed" : "")}",
-                GeomagneticStorm g => $"Geomagnetic storm Kp {g.MaxKp} (G{g.MaxKp.GScale})",
-            };
+            var flare = solarEvent as SolarFlare;
+            var cme = solarEvent as CoronalMassEjection;
+            var storm = solarEvent as GeomagneticStorm;
             return new SolarEventDto(
-                e.Id, e.Kind.ToString(), e.ExternalId, e.StartTimeUtc, e.Risk.Name, e.RiskFactors, summary,
+                solarEvent.Id, solarEvent.Kind.ToString(), solarEvent.ExternalId, solarEvent.StartTimeUtc,
+                solarEvent.Risk.Name, solarEvent.RiskFactors, Summarize(solarEvent),
                 flare?.FlareClass.ToString(), flare?.PeakTimeUtc,
                 cme?.SpeedKmS, cme?.IsEarthDirected, cme?.EstimatedShockArrivalUtc, cme?.PredictedKp?.Value,
-                gst?.MaxKp.Value,
-                e.SourceLocation, e.ActiveRegion, e.Link, e.Revision, e.LastUpdatedAtUtc);
+                storm?.MaxKp.Value,
+                solarEvent.SourceLocation, solarEvent.ActiveRegion, solarEvent.Link, solarEvent.Revision, solarEvent.LastUpdatedAtUtc);
         }
     }
 
-    extension(NearEarthObject n)
+    extension(NearEarthObject neo)
     {
         public NeoDto ToDto() => new(
-            n.Id, n.ExternalId, n.Name, n.Risk.Name, n.RiskFactors, n.IsPotentiallyHazardous, n.IsSentryObject,
-            n.EstimatedDiameterMinMeters, n.EstimatedDiameterMaxMeters,
-            n.Approach.ApproachTimeUtc, n.Approach.MissDistanceKm, n.Approach.MissDistanceLunar, n.Approach.RelativeVelocityKmS,
-            n.OrbitClass, n.NasaJplUrl, n.Revision, n.LastUpdatedAtUtc);
+            neo.Id, neo.ExternalId, neo.Name, neo.Risk.Name, neo.RiskFactors, neo.IsPotentiallyHazardous, neo.IsSentryObject,
+            neo.EstimatedDiameterMinMeters, neo.EstimatedDiameterMaxMeters,
+            neo.Approach.ApproachTimeUtc, neo.Approach.MissDistanceKm, neo.Approach.MissDistanceLunar, neo.Approach.RelativeVelocityKmS,
+            neo.OrbitClass, neo.NasaJplUrl, neo.Revision, neo.LastUpdatedAtUtc);
     }
 
-    extension(SpaceWeatherAlert a)
+    extension(SpaceWeatherAlert alert)
     {
         public AlertDto ToDto() => new(
-            a.Id, a.Category.ToString(), a.Level.Name, a.Title, a.Message, a.SourceExternalId, a.TriggeredBy,
-            a.Factors, a.EventTimeUtc, a.RaisedAtUtc, a.AcknowledgedAtUtc, a.AcknowledgedBy);
+            alert.Id, alert.Category.ToString(), alert.Level.Name, alert.Title, alert.Message, alert.SourceExternalId, alert.TriggeredBy,
+            alert.Factors, alert.EventTimeUtc, alert.RaisedAtUtc, alert.AcknowledgedAtUtc, alert.AcknowledgedBy);
     }
 
-    extension(SpaceWeatherCondition c)
+    extension(SpaceWeatherCondition condition)
     {
-        public ConditionDto ToDto() => new(c.Level.Name, c.Factors, c.EvaluatedAtUtc);
+        public ConditionDto ToDto() => new(condition.Level.Name, condition.Factors, condition.EvaluatedAtUtc);
     }
+
+    private static string Summarize(SolarEvent solarEvent) => solarEvent switch
+    {
+        SolarFlare flare =>
+            $"{flare.FlareClass} flare"
+            + (flare.ActiveRegion is { } activeRegion ? $" from AR{activeRegion}" : "")
+            + (flare.SourceLocation is { } sourceLocation ? $" @ {sourceLocation}" : ""),
+        CoronalMassEjection cme =>
+            $"CME {(cme.SpeedKmS is { } speed ? $"{speed:0} km/s" : "speed n/a")}"
+            + (cme.IsEarthDirected ? " · Earth-directed" : ""),
+        GeomagneticStorm storm => $"Geomagnetic storm Kp {storm.MaxKp} (G{storm.MaxKp.GScale})",
+    };
 }

@@ -21,6 +21,10 @@ public sealed class IngestionCheckpoint
     public int ItemsLastRun { get; set; }
     public string? LastError { get; set; }
 
+    internal const int MaxErrorLength = 500;
+
+    internal static string Truncate(string text) => text.Length > MaxErrorLength ? text[..MaxErrorLength] : text;
+
     public void MarkSuccess(DateOnly start, DateOnly end, int items)
     {
         LastWindowStartUtc = start.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
@@ -34,14 +38,14 @@ public sealed class IngestionCheckpoint
     public void MarkSkipped(string reason)
     {
         LastAttemptAtUtc = DateTime.UtcNow;
-        LastError = reason.Length > 500 ? reason[..500] : reason;
+        LastError = Truncate(reason);
     }
 
     public void MarkFailure(string error)
     {
         LastAttemptAtUtc = DateTime.UtcNow;
         ConsecutiveFailures++;
-        LastError = error.Length > 500 ? error[..500] : error;
+        LastError = Truncate(error);
     }
 }
 

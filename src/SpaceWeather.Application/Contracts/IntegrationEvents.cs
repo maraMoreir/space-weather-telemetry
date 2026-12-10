@@ -33,11 +33,11 @@ public static class IntegrationEventTypes
         [nameof(TelemetryUpdatedIntegrationEvent)] = typeof(TelemetryUpdatedIntegrationEvent),
     };
 
-    public static SpaceWeatherIntegrationEvent Wrap(IntegrationEvent e) => e switch
+    public static SpaceWeatherIntegrationEvent Wrap(IntegrationEvent integrationEvent) => integrationEvent switch
     {
-        AlertRaisedIntegrationEvent a => a,
-        AlertAcknowledgedIntegrationEvent a => a,
-        TelemetryUpdatedIntegrationEvent t => t,
-        _ => throw new NotSupportedException($"Unknown integration event {e.GetType().Name}"),
+        AlertRaisedIntegrationEvent raised => raised,
+        AlertAcknowledgedIntegrationEvent acknowledged => acknowledged,
+        TelemetryUpdatedIntegrationEvent telemetryUpdated => telemetryUpdated,
+        _ => throw new NotSupportedException($"Unknown integration event {integrationEvent.GetType().Name}"),
     };
 }

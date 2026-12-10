@@ -48,17 +48,17 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
             services.RemoveAll<DbContextOptions<SpaceWeatherDbContext>>();
             services.RemoveAll<Microsoft.EntityFrameworkCore.Infrastructure.IDbContextOptionsConfiguration<SpaceWeatherDbContext>>();
             services.RemoveAll<SpaceWeatherDbContext>();
-            services.AddDbContext<SpaceWeatherDbContext>(o => o.UseSqlite(_connection));
-            var relay = services.Single(d => d.ImplementationType == typeof(SpaceWeather.Infrastructure.Messaging.OutboxDispatcher));
+            services.AddDbContext<SpaceWeatherDbContext>(dbOptions => dbOptions.UseSqlite(_connection));
+            var relay = services.Single(descriptor => descriptor.ImplementationType == typeof(SpaceWeather.Infrastructure.Messaging.OutboxDispatcher));
             services.Remove(relay);
 
-            services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, o =>
+            services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, jwt =>
             {
-                o.Authority = null;
-                o.Configuration = new OpenIdConnectConfiguration { Issuer = Issuer };
-                o.TokenValidationParameters.ValidIssuer = Issuer;
-                o.TokenValidationParameters.ValidAudience = Audience;
-                o.TokenValidationParameters.IssuerSigningKey = Key;
+                jwt.Authority = null;
+                jwt.Configuration = new OpenIdConnectConfiguration { Issuer = Issuer };
+                jwt.TokenValidationParameters.ValidIssuer = Issuer;
+                jwt.TokenValidationParameters.ValidAudience = Audience;
+                jwt.TokenValidationParameters.IssuerSigningKey = Key;
             });
         });
     }

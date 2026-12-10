@@ -24,7 +24,9 @@ public sealed class NeoWsIngestionService(
     ILogger<NeoWsIngestionService> logger)
 {
     private const string Source = "NeoWs/feed";
-    private readonly NeoWsIngestionOptions _opt = options.Value.NeoWs;
+    private const int MaxNeosPerUpdate = 100;
+
+    private readonly NeoWsIngestionOptions _options = options.Value.NeoWs;
 
     public async Task RunAsync(CancellationToken ct)
     {
@@ -36,17 +38,19 @@ public sealed class NeoWsIngestionService(
             db.Checkpoints.Add(checkpoint);
         }
 
-        var window = IngestionWindow.ForNeoWs(clock.GetUtcNow().UtcDateTime, _opt.OverlapDays, _opt.LookAheadDays);
+        var window = IngestionWindow.ForNeoWs(clock.GetUtcNow().UtcDateTime, _options.OverlapDays, _options.LookAheadDays);
         var stats = new IngestionStats();
         var changed = new List<NearEarthObject>();
-        var sw = Stopwatch.StartNew();
+        var stopwatch = Stopwatch.StartNew();
         var outcome = "success";
 
         try
         {
             var records = await neoWs.GetFeedAsync(window.Start, window.End, ct);
-            var ids = records.Select(r => r.ExternalId).ToList();
-            var existing = await db.NearEarthObjects.Where(n => ids.Contains(n.ExternalId)).ToDictionaryAsync(n => n.ExternalId, ct);
+            var ids = records.Select(record => record.ExternalId).ToList();
+            var existing = await db.NearEarthObjects
+                .Where(neo => ids.Contains(neo.ExternalId))
+                .ToDictionaryAsync(neo => neo.ExternalId, ct);
 
             foreach (var record in records)
             {
@@ -69,8 +73,7 @@ public sealed class NeoWsIngestionService(
                     result = new Revised(record.ExternalId, neo.Revision);
                 }
 
-                if (!await db.RawSnapshots.AnyAsync(s => s.Source == Source && s.ExternalId == record.ExternalId && s.PayloadHash == record.PayloadHash, ct))
-                    db.RawSnapshots.Add(new RawSnapshot { Source = Source, ExternalId = record.ExternalId, PayloadHash = record.PayloadHash, PayloadJson = record.NormalizedJson });
+                await AddSnapshotAsync(record, ct);
 
                 neo.ApplyAssessment(engine.Assess(neo));
                 changed.Add(neo);
@@ -84,12 +87,12 @@ public sealed class NeoWsIngestionService(
             if (stats.HasChanges)
             {
                 var condition = await db.Conditions.FindAsync([SpaceWeatherCondition.GlobalId], ct);
-                db.Enqueue(new TelemetryUpdatedIntegrationEvent(
+                db.AddToOutbox(new TelemetryUpdatedIntegrationEvent(
                     "NeoWs",
                     condition?.ToDto() ?? new ConditionDto(RiskLevel.Low.Name, ["Aguardando o primeiro ciclo do DONKI"], DateTime.UtcNow),
                     [],
-                    [.. changed.OrderBy(n => n.Approach.MissDistanceKm).Take(100).Select(n => n.ToDto())],
-                    stats.CreatedCount, stats.RevisedCount, db.CheckpointSnapshot()));
+                    [.. changed.OrderBy(neo => neo.Approach.MissDistanceKm).Take(MaxNeosPerUpdate).Select(neo => neo.ToDto())],
+                    stats.CreatedCount, stats.RevisedCount, await db.GetCheckpointSnapshotAsync(ct)));
             }
         }
         catch (NasaBudgetExceededException ex)
@@ -107,19 +110,30 @@ public sealed class NeoWsIngestionService(
         }
         finally
         {
-            telemetry.IngestDuration.Record(sw.Elapsed.TotalMilliseconds, new("source", Source), new("outcome", outcome));
+            telemetry.IngestDuration.Record(stopwatch.Elapsed.TotalMilliseconds, new("source", Source), new("outcome", outcome));
         }
 
         await db.SaveChangesAsync(ct);
         logger.LogInformation("NeoWs cycle done: {Created} new, {Revised} revised, {Unchanged} unchanged", stats.CreatedCount, stats.RevisedCount, stats.UnchangedCount);
     }
 
+    private async Task AddSnapshotAsync(NasaRecord<NearEarthObjectData> record, CancellationToken ct)
+    {
+        var exists = db.RawSnapshots.Local.Any(snapshot => IsSameSnapshot(snapshot, record))
+            || await db.RawSnapshots.AnyAsync(snapshot => snapshot.Source == Source && snapshot.ExternalId == record.ExternalId && snapshot.PayloadHash == record.PayloadHash, ct);
+        if (!exists)
+            db.RawSnapshots.Add(new RawSnapshot { Source = Source, ExternalId = record.ExternalId, PayloadHash = record.PayloadHash, PayloadJson = record.NormalizedJson });
+    }
+
+    private static bool IsSameSnapshot(RawSnapshot snapshot, NasaRecord<NearEarthObjectData> record) =>
+        snapshot.Source == Source && snapshot.ExternalId == record.ExternalId && snapshot.PayloadHash == record.PayloadHash;
+
     private async Task EnrichAsync(List<NearEarthObject> changed, CancellationToken ct)
     {
         var candidates = changed
-            .Where(n => n.Risk >= RiskLevel.Moderate && n.OrbitClass is null)
-            .OrderByDescending(n => n.Risk)
-            .Take(_opt.MaxLookupsPerRun);
+            .Where(neo => neo.Risk >= RiskLevel.Moderate && neo.OrbitClass is null)
+            .OrderByDescending(neo => neo.Risk)
+            .Take(_options.MaxLookupsPerRun);
 
         foreach (var neo in candidates)
         {

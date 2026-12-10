@@ -19,31 +19,30 @@ namespace SpaceWeather.Infrastructure;
 
 public static class DependencyInjection
 {
-    public static IServiceCollection AddSpaceWeatherInfrastructure(this IServiceCollection services, IConfiguration config)
+    public static IServiceCollection AddSpaceWeatherInfrastructure(this IServiceCollection services, IConfiguration configuration)
     {
-        services.AddOptions<NasaOptions>().Bind(config.GetSection(NasaOptions.Section))
-            .Validate(o => !string.IsNullOrWhiteSpace(o.ApiKey), "Nasa:ApiKey must be configured (use DEMO_KEY for development).")
+        services.AddOptions<NasaOptions>().Bind(configuration.GetSection(NasaOptions.Section))
+            .Validate(nasa => !string.IsNullOrWhiteSpace(nasa.ApiKey), "Nasa:ApiKey must be configured (use DEMO_KEY for development).")
             .ValidateOnStart();
-        services.AddOptions<IngestionOptions>().Bind(config.GetSection(IngestionOptions.Section))
-            .Validate(o => o.NeoWs.LookAheadDays is >= 0 and <= 7, "Ingestion:NeoWs:LookAheadDays must be 0..7.")
-            .Validate(o => o.Donki.Interval >= TimeSpan.FromMinutes(1) && o.NeoWs.Interval >= TimeSpan.FromMinutes(1), "Intervals must be ≥ 1 minute.")
+        services.AddOptions<IngestionOptions>().Bind(configuration.GetSection(IngestionOptions.Section))
+            .Validate(ingestion => ingestion.NeoWs.LookAheadDays is >= 0 and <= NeoWsClient.MaxFeedDays, "Ingestion:NeoWs:LookAheadDays must be 0..7.")
+            .Validate(ingestion => ingestion.Donki.Interval >= TimeSpan.FromMinutes(1) && ingestion.NeoWs.Interval >= TimeSpan.FromMinutes(1), "Intervals must be ≥ 1 minute.")
             .ValidateOnStart();
-        services.Configure<OutboxOptions>(config.GetSection(OutboxOptions.Section));
-        services.Configure<MessagingOptions>(config.GetSection(MessagingOptions.Section));
+        services.Configure<OutboxOptions>(configuration.GetSection(OutboxOptions.Section));
+        services.Configure<MessagingOptions>(configuration.GetSection(MessagingOptions.Section));
 
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton<SpaceWeatherTelemetry>();
-        services.AddSingleton(config.GetSection("RiskPolicy").Get<RiskPolicy>() ?? RiskPolicy.Default);
+        services.AddSingleton(configuration.GetSection("RiskPolicy").Get<RiskPolicy>() ?? RiskPolicy.Default);
         services.AddSingleton<SpaceWeatherRiskEngine>();
 
-        var connectionString = PostgresConnection.Resolve(config);
-        services.AddDbContext<SpaceWeatherDbContext>(o =>
-            o.UseNpgsql(connectionString));
+        var connectionString = PostgresConnection.Resolve(configuration);
+        services.AddDbContext<SpaceWeatherDbContext>(dbOptions => dbOptions.UseNpgsql(connectionString));
         services.AddSingleton<IDistributedLock, PostgresAdvisoryLock>();
 
         services.AddSingleton<NasaRequestBudget>();
         services.AddTransient<NasaApiKeyHandler>();
-        services.AddTransient<RateLimitObserverHandler>();
+        services.AddTransient<NasaQuotaHandler>();
         AddNasaClient<IDonkiClient, DonkiClient>(services, "nasa-donki");
         AddNasaClient<INeoWsClient, NeoWsClient>(services, "nasa-neows");
 
@@ -52,7 +51,7 @@ public static class DependencyInjection
         services.AddScoped<SpaceWeatherQueries>();
         services.AddScoped<IntegrationEventRouter>();
 
-        var messaging = config.GetSection(MessagingOptions.Section).Get<MessagingOptions>() ?? new MessagingOptions();
+        var messaging = configuration.GetSection(MessagingOptions.Section).Get<MessagingOptions>() ?? new MessagingOptions();
         if (messaging.Transport == MessagingTransport.RabbitMq)
         {
             services.AddSingleton<RabbitMqConnection>();
@@ -62,7 +61,7 @@ public static class DependencyInjection
         else
         {
             services.AddSingleton<InProcessBus>();
-            services.AddSingleton<IIntegrationEventBus>(sp => sp.GetRequiredService<InProcessBus>());
+            services.AddSingleton<IIntegrationEventBus>(provider => provider.GetRequiredService<InProcessBus>());
             services.AddHostedService<InProcessConsumer>();
         }
 
@@ -73,25 +72,25 @@ public static class DependencyInjection
         return services;
     }
 
-    private static void AddNasaClient<TClient, TImpl>(IServiceCollection services, string pipelineName)
-        where TClient : class where TImpl : class, TClient
+    private static void AddNasaClient<TClient, TImplementation>(IServiceCollection services, string pipelineName)
+        where TClient : class where TImplementation : class, TClient
     {
-        var builder = services.AddHttpClient<TClient, TImpl>((sp, http) =>
+        var builder = services.AddHttpClient<TClient, TImplementation>((provider, http) =>
             {
-                var opt = sp.GetRequiredService<IOptions<NasaOptions>>().Value;
-                http.BaseAddress = opt.BaseUrl;
+                var nasaOptions = provider.GetRequiredService<IOptions<NasaOptions>>().Value;
+                http.BaseAddress = nasaOptions.BaseUrl;
                 http.Timeout = Timeout.InfiniteTimeSpan;
                 http.DefaultRequestHeaders.UserAgent.ParseAdd("SpaceWeatherTelemetry/1.0");
             })
             .AddHttpMessageHandler<NasaApiKeyHandler>();
         builder.AddResilienceHandler(pipelineName, (pipeline, context) =>
             {
-                var opt = context.ServiceProvider.GetRequiredService<IOptions<NasaOptions>>().Value;
+                var nasaOptions = context.ServiceProvider.GetRequiredService<IOptions<NasaOptions>>().Value;
                 pipeline
-                    .AddTimeout(TimeSpan.FromSeconds(opt.TotalTimeoutSeconds))
+                    .AddTimeout(TimeSpan.FromSeconds(nasaOptions.TotalTimeoutSeconds))
                     .AddRetry(new HttpRetryStrategyOptions
                     {
-                        MaxRetryAttempts = opt.MaxRetryAttempts,
+                        MaxRetryAttempts = nasaOptions.MaxRetryAttempts,
                         BackoffType = DelayBackoffType.Exponential,
                         UseJitter = true,
                         Delay = TimeSpan.FromSeconds(2),
@@ -101,11 +100,11 @@ public static class DependencyInjection
                     {
                         FailureRatio = 0.5,
                         MinimumThroughput = 4,
-                        SamplingDuration = TimeSpan.FromSeconds(Math.Max(60, opt.AttemptTimeoutSeconds * 3)),
-                        BreakDuration = TimeSpan.FromSeconds(opt.CircuitBreakDurationSeconds),
+                        SamplingDuration = TimeSpan.FromSeconds(Math.Max(60, nasaOptions.AttemptTimeoutSeconds * 3)),
+                        BreakDuration = TimeSpan.FromSeconds(nasaOptions.CircuitBreakDurationSeconds),
                     })
-                    .AddTimeout(TimeSpan.FromSeconds(opt.AttemptTimeoutSeconds));
+                    .AddTimeout(TimeSpan.FromSeconds(nasaOptions.AttemptTimeoutSeconds));
             });
-        builder.AddHttpMessageHandler<RateLimitObserverHandler>();
+        builder.AddHttpMessageHandler<NasaQuotaHandler>();
     }
 }

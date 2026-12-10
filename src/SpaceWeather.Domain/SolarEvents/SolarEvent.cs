@@ -67,6 +67,6 @@ public closed class SolarEvent : AggregateRoot
         Raise(new SolarEventRiskChanged(Id, ExternalId, Kind, previous, Risk, assessment.Factors, StartTimeUtc));
 
         if (Risk == RiskLevel.Critical && previous < RiskLevel.Critical)
-            Raise(new CriticalSpaceWeatherDetected($"DONKI/{Kind}", ExternalId, previous, assessment.Factors, StartTimeUtc));
+            Raise(new CriticalSpaceWeatherDetected(Kind, ExternalId, previous, assessment.Factors, StartTimeUtc));
     }
 }

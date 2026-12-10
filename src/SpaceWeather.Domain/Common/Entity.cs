@@ -18,6 +18,9 @@ public interface IHasDomainEvents
     void ClearDomainEvents();
 }
 
+/// <summary>
+/// Raiz de agregado: acumula eventos de domínio que o DbContext transforma em alertas e outbox ao salvar.
+/// </summary>
 public abstract class AggregateRoot : IHasDomainEvents
 {
     private readonly List<IDomainEvent> _domainEvents = [];

@@ -5,23 +5,23 @@ namespace SpaceWeather.Infrastructure.Persistence;
 
 public static class PostgresConnection
 {
-    public static string Resolve(IConfiguration config)
+    public static string Resolve(IConfiguration configuration)
     {
-        var url = NonEmpty(config["DATABASE_URL_UNPOOLED"]) ?? NonEmpty(config["DATABASE_URL"]);
+        var url = NonEmpty(configuration["DATABASE_URL_UNPOOLED"]) ?? NonEmpty(configuration["DATABASE_URL"]);
         if (url is not null) return FromUrl(url);
 
-        return (NonEmpty(config.GetConnectionString("SpaceWeather")) is { } cs ? FromUrl(cs) : null)
+        return (NonEmpty(configuration.GetConnectionString("SpaceWeather")) is { } connectionString ? FromUrl(connectionString) : null)
             ?? throw new InvalidOperationException(
                 "PostgreSQL is not configured: set DATABASE_URL (postgresql://...) or ConnectionStrings:SpaceWeather.");
     }
 
-    public static string FromUrl(string value)
+    public static string FromUrl(string connectionStringOrUrl)
     {
-        if (!value.StartsWith("postgres://", StringComparison.OrdinalIgnoreCase) &&
-            !value.StartsWith("postgresql://", StringComparison.OrdinalIgnoreCase))
-            return value;
+        if (!connectionStringOrUrl.StartsWith("postgres://", StringComparison.OrdinalIgnoreCase) &&
+            !connectionStringOrUrl.StartsWith("postgresql://", StringComparison.OrdinalIgnoreCase))
+            return connectionStringOrUrl;
 
-        var uri = new Uri(value);
+        var uri = new Uri(connectionStringOrUrl);
         var userInfo = uri.UserInfo.Split(':', 2);
         var builder = new NpgsqlConnectionStringBuilder
         {
@@ -35,13 +35,13 @@ public static class PostgresConnection
 
         foreach (var pair in uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
         {
-            var kv = pair.Split('=', 2);
-            var key = Uri.UnescapeDataString(kv[0]).ToLowerInvariant();
-            var val = kv.Length > 1 ? Uri.UnescapeDataString(kv[1]) : "";
+            var keyAndValue = pair.Split('=', 2);
+            var key = Uri.UnescapeDataString(keyAndValue[0]).ToLowerInvariant();
+            var value = keyAndValue.Length > 1 ? Uri.UnescapeDataString(keyAndValue[1]) : "";
             switch (key)
             {
                 case "sslmode":
-                    builder.SslMode = val.ToLowerInvariant() switch
+                    builder.SslMode = value.ToLowerInvariant() switch
                     {
                         "disable" => SslMode.Disable,
                         "allow" => SslMode.Allow,
@@ -52,10 +52,10 @@ public static class PostgresConnection
                     };
                     break;
                 case "channel_binding":
-                    builder.ChannelBinding = val.Equals("require", StringComparison.OrdinalIgnoreCase) ? ChannelBinding.Require : ChannelBinding.Prefer;
+                    builder.ChannelBinding = value.Equals("require", StringComparison.OrdinalIgnoreCase) ? ChannelBinding.Require : ChannelBinding.Prefer;
                     break;
                 case "application_name":
-                    builder.ApplicationName = val;
+                    builder.ApplicationName = value;
                     break;
             }
         }
@@ -64,5 +64,5 @@ public static class PostgresConnection
         return builder.ConnectionString;
     }
 
-    private static string? NonEmpty(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+    private static string? NonEmpty(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
 }

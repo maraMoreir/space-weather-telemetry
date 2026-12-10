@@ -21,17 +21,17 @@ public class NormalizationAndWindowTests
     [Fact]
     public void Hash_is_independent_of_property_order_and_whitespace()
     {
-        using var a = JsonDocument.Parse("""{"b":1,"a":{"y":[1,2],"x":"s"}}""");
-        using var b = JsonDocument.Parse("""{ "a": { "x": "s", "y": [1, 2] }, "b": 1 }""");
-        Assert.Equal(PayloadNormalizer.Normalize(a.RootElement).Hash, PayloadNormalizer.Normalize(b.RootElement).Hash);
+        using var compact = JsonDocument.Parse("""{"b":1,"a":{"y":[1,2],"x":"s"}}""");
+        using var reordered = JsonDocument.Parse("""{ "a": { "x": "s", "y": [1, 2] }, "b": 1 }""");
+        Assert.Equal(PayloadNormalizer.Normalize(compact.RootElement).Hash, PayloadNormalizer.Normalize(reordered.RootElement).Hash);
     }
 
     [Fact]
     public void Hash_changes_when_content_changes()
     {
-        using var a = JsonDocument.Parse("""{"speed":1350}""");
-        using var b = JsonDocument.Parse("""{"speed":1720}""");
-        Assert.NotEqual(PayloadNormalizer.Normalize(a.RootElement).Hash, PayloadNormalizer.Normalize(b.RootElement).Hash);
+        using var original = JsonDocument.Parse("""{"speed":1350}""");
+        using var revised = JsonDocument.Parse("""{"speed":1720}""");
+        Assert.NotEqual(PayloadNormalizer.Normalize(original.RootElement).Hash, PayloadNormalizer.Normalize(revised.RootElement).Hash);
     }
 
     [Fact]
@@ -52,8 +52,8 @@ public class NormalizationAndWindowTests
     [Fact]
     public void NeoWs_window_never_exceeds_seven_days()
     {
-        var w = IngestionWindow.ForNeoWs(new DateTime(2026, 12, 9, 0, 0, 0, DateTimeKind.Utc), 2, 7);
-        Assert.True(w.End.DayNumber - w.Start.DayNumber <= 7);
+        var window = IngestionWindow.ForNeoWs(new DateTime(2026, 12, 9, 0, 0, 0, DateTimeKind.Utc), 2, 7);
+        Assert.True(window.End.DayNumber - window.Start.DayNumber <= 7);
     }
 }
 
@@ -62,11 +62,11 @@ public class NasaMappingTests
     [Fact]
     public void Maps_flare()
     {
-        using var doc = JsonDocument.Parse("""
+        using var document = JsonDocument.Parse("""
           {"flrID":"2024-05-14T16:46:00-FLR-001","beginTime":"2024-05-14T16:46Z","peakTime":"2024-05-14T16:51Z","endTime":null,
            "classType":"X8.7","sourceLocation":"S18W89","activeRegionNum":13664,"linkedEvents":[{"activityID":"2024-05-14T17:36:00-CME-001"}]}
         """);
-        var (id, data) = DonkiClient.MapFlare(doc.RootElement)!.Value;
+        var (id, data) = DonkiClient.MapFlare(document.RootElement)!.Value;
         Assert.Equal("2024-05-14T16:46:00-FLR-001", id);
         Assert.Equal("X8.7", data.FlareClass.ToString());
         Assert.Equal(new DateTime(2024, 5, 14, 16, 51, 0, DateTimeKind.Utc), data.PeakTimeUtc);
@@ -77,13 +77,13 @@ public class NasaMappingTests
     [Fact]
     public void Maps_cme_using_most_accurate_analysis_and_enlil()
     {
-        using var doc = JsonDocument.Parse("""
+        using var document = JsonDocument.Parse("""
           {"activityID":"CME-1","startTime":"2024-05-10T06:36Z","cmeAnalyses":[
              {"speed":500,"isMostAccurate":false,"enlilList":null},
              {"speed":1400,"halfAngle":50,"type":"O","isMostAccurate":true,"enlilList":[
                 {"isEarthGB":true,"estimatedShockArrivalTime":"2024-05-11T12:00Z","kp_18":6,"kp_90":7.67,"kp_135":null,"kp_180":null}]}]}
         """);
-        var (_, data) = DonkiClient.MapCme(doc.RootElement)!.Value;
+        var (_, data) = DonkiClient.MapCme(document.RootElement)!.Value;
         Assert.Equal(1400, data.SpeedKmS);
         Assert.True(data.IsEarthDirected);
         Assert.Equal(7.67, data.PredictedKp!.Value.Value, 2);
@@ -93,11 +93,11 @@ public class NasaMappingTests
     [Fact]
     public void Maps_storm_max_kp()
     {
-        using var doc = JsonDocument.Parse("""
+        using var document = JsonDocument.Parse("""
           {"gstID":"GST-1","startTime":"2024-05-10T15:00Z","allKpIndex":[
             {"observedTime":"2024-05-10T15:00Z","kpIndex":8.33,"source":"NOAA"},{"observedTime":"2024-05-10T18:00Z","kpIndex":9,"source":"NOAA"}]}
         """);
-        var (_, data) = DonkiClient.MapStorm(doc.RootElement)!.Value;
+        var (_, data) = DonkiClient.MapStorm(document.RootElement)!.Value;
         Assert.Equal(2, data.KpReadings.Count);
         Assert.Equal(9, GeomagneticStorm.Create(data, "h").MaxKp.Value);
     }
@@ -105,13 +105,13 @@ public class NasaMappingTests
     [Fact]
     public void Maps_neo_feed_item()
     {
-        using var doc = JsonDocument.Parse("""
+        using var document = JsonDocument.Parse("""
           {"id":"3542519","neo_reference_id":"3542519","name":"(2010 PK9)","is_potentially_hazardous_asteroid":true,"is_sentry_object":false,
            "estimated_diameter":{"meters":{"estimated_diameter_min":120.5,"estimated_diameter_max":269.4}},
            "close_approach_data":[{"epoch_date_close_approach":1733700000000,"relative_velocity":{"kilometers_per_second":"18.12"},
              "miss_distance":{"kilometers":"192200"},"orbiting_body":"Earth"}]}
         """);
-        var data = NeoWsClient.Map(doc.RootElement)!;
+        var data = NeoWsClient.Map(document.RootElement)!;
         Assert.Equal("3542519", data.NeoReferenceId);
         Assert.Equal(0.5, data.Approach.MissDistanceLunar, 3);
         Assert.Equal(18.12, data.Approach.RelativeVelocityKmS, 2);
@@ -158,7 +158,7 @@ public sealed class DonkiIngestionTests : IAsyncLifetime
             Assert.Equal(3, await db.RawSnapshots.CountAsync());
             var alertsAfterTwoRuns = await db.Alerts.CountAsync();
             Assert.True(alertsAfterTwoRuns > 0);
-            Assert.Equal(alertsAfterTwoRuns, await db.OutboxMessages.CountAsync(m => m.Type == "AlertRaisedIntegrationEvent"));
+            Assert.Equal(alertsAfterTwoRuns, await db.OutboxMessages.CountAsync(message => message.Type == "AlertRaisedIntegrationEvent"));
             var condition = await db.Conditions.SingleAsync();
             Assert.Equal(RiskLevel.Critical, condition.Level);
         }
@@ -172,8 +172,8 @@ public sealed class DonkiIngestionTests : IAsyncLifetime
             Assert.Equal(2, cme.Revision);
             Assert.Equal(RiskLevel.Critical, cme.Risk);
             Assert.Equal(4, await db.RawSnapshots.CountAsync());
-            Assert.Contains(await db.Alerts.Select(a => a.Title).ToListAsync(), t => t.StartsWith("CRÍTICO: evento CME"));
-            Assert.All(await db.Checkpoints.ToListAsync(), c => Assert.Equal(0, c.ConsecutiveFailures));
+            Assert.Contains(await db.Alerts.Select(alert => alert.Title).ToListAsync(), title => title.StartsWith("CRÍTICO: evento CME"));
+            Assert.All(await db.Checkpoints.ToListAsync(), checkpoint => Assert.Equal(0, checkpoint.ConsecutiveFailures));
         }
     }
 
@@ -183,7 +183,7 @@ public sealed class DonkiIngestionTests : IAsyncLifetime
         _donki.FailStorms = true;
         await RunCycleAsync();
         await using var db = NewDb();
-        var gst = await db.Checkpoints.SingleAsync(c => c.Source == "DONKI/GST");
+        var gst = await db.Checkpoints.SingleAsync(checkpoint => checkpoint.Source == "DONKI/GST");
         Assert.Equal(1, gst.ConsecutiveFailures);
         Assert.Equal(2, await db.SolarEvents.CountAsync());
     }
@@ -192,24 +192,24 @@ public sealed class DonkiIngestionTests : IAsyncLifetime
     {
         public double CmeSpeed { get; set; } = 1200;
         public bool FailStorms { get; set; }
-        private static readonly DateTime T = DateTime.UtcNow.AddHours(-10);
+        private static readonly DateTime BaseTime = DateTime.UtcNow.AddHours(-10);
 
-        private static NasaRecord<T1> Rec<T1>(string id, T1 data, string fingerprint) =>
+        private static NasaRecord<TData> Record<TData>(string id, TData data, string fingerprint) =>
             new(id, data, fingerprint, PayloadNormalizer.Hash(fingerprint));
 
-        public Task<IReadOnlyList<NasaRecord<SolarFlareData>>> GetFlaresAsync(DateOnly s, DateOnly e, CancellationToken ct) =>
+        public Task<IReadOnlyList<NasaRecord<SolarFlareData>>> GetFlaresAsync(DateOnly start, DateOnly end, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<NasaRecord<SolarFlareData>>>(
-                [Rec("FLR-1", new SolarFlareData("FLR-1", T, T.AddMinutes(10), null, FlareClass.Parse("X2.3"), "S10W10", 1, null, []), "flr")]);
+                [Record("FLR-1", new SolarFlareData("FLR-1", BaseTime, BaseTime.AddMinutes(10), null, FlareClass.Parse("X2.3"), "S10W10", 1, null, []), "flr")]);
 
-        public Task<IReadOnlyList<NasaRecord<CmeData>>> GetCmesAsync(DateOnly s, DateOnly e, CancellationToken ct) =>
+        public Task<IReadOnlyList<NasaRecord<CmeData>>> GetCmesAsync(DateOnly start, DateOnly end, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<NasaRecord<CmeData>>>(
-                [Rec("CME-1", new CmeData("CME-1", T.AddMinutes(30), CmeSpeed, 45, 0, 0, "O", true, DateTime.UtcNow.AddHours(15), new KpIndex(7), null, null, null, null, []), $"cme-{CmeSpeed}")]);
+                [Record("CME-1", new CmeData("CME-1", BaseTime.AddMinutes(30), CmeSpeed, 45, 0, 0, "O", true, DateTime.UtcNow.AddHours(15), new KpIndex(7), null, null, null, null, []), $"cme-{CmeSpeed}")]);
 
-        public Task<IReadOnlyList<NasaRecord<GeomagneticStormData>>> GetStormsAsync(DateOnly s, DateOnly e, CancellationToken ct) =>
+        public Task<IReadOnlyList<NasaRecord<GeomagneticStormData>>> GetStormsAsync(DateOnly start, DateOnly end, CancellationToken ct) =>
             FailStorms
                 ? Task.FromException<IReadOnlyList<NasaRecord<GeomagneticStormData>>>(new HttpRequestException("429 Too Many Requests"))
                 : Task.FromResult<IReadOnlyList<NasaRecord<GeomagneticStormData>>>(
-                    [Rec("GST-1", new GeomagneticStormData("GST-1", T.AddHours(5), [new KpReading(T.AddHours(5), 7.67, "NOAA")], null, []), "gst")]);
+                    [Record("GST-1", new GeomagneticStormData("GST-1", BaseTime.AddHours(5), [new KpReading(BaseTime.AddHours(5), 7.67, "NOAA")], null, []), "gst")]);
     }
 
     private sealed class TestMeterFactory : System.Diagnostics.Metrics.IMeterFactory

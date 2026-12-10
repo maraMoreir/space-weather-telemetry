@@ -5,9 +5,12 @@ using SpaceWeather.Domain.ValueObjects;
 
 namespace SpaceWeather.Domain.Risk;
 
+/// <summary>
+/// Classifica o risco de cada evento (flare, CME, tempestade, asteroide) e da situação combinada das últimas horas.
+/// </summary>
 public sealed class SpaceWeatherRiskEngine(RiskPolicy policy)
 {
-    private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
+    private static readonly CultureInfo InvariantCulture = CultureInfo.InvariantCulture;
 
     public RiskPolicy Policy { get; } = policy;
 
@@ -15,19 +18,19 @@ public sealed class SpaceWeatherRiskEngine(RiskPolicy policy)
     {
         SolarFlare flare => AssessFlare(flare.FlareClass),
         CoronalMassEjection cme => AssessCme(cme),
-        GeomagneticStorm gst => AssessKp(gst.MaxKp),
+        GeomagneticStorm storm => AssessGeomagneticStorm(storm.MaxKp),
     };
 
-    public RiskAssessment AssessFlare(FlareClass fc)
+    public RiskAssessment AssessFlare(FlareClass flareClass)
     {
-        var f = $"Flare {fc} (fluxo de pico {fc.PeakFluxWm2.ToString("0.0e0", Inv)} W/m²)";
-        return fc switch
+        var summary = $"Flare {flareClass} (fluxo de pico {flareClass.PeakFluxWm2.ToString("0.0e0", InvariantCulture)} W/m²)";
+        return flareClass switch
         {
-            { IsX: true, Magnitude: >= 10 } => new(RiskLevel.Critical, [f, "X10+ — R4/R5 apagão de rádio extremo"]),
-            { IsX: true } => new(RiskLevel.High, [f, "Classe X — R3 apagão de rádio forte"]),
-            { IsM: true, Magnitude: >= 5 } => new(RiskLevel.Moderate, [f, "Classe M forte — R2 apagão de rádio"]),
-            { IsM: true } => new(RiskLevel.Low, [f, "Classe M — R1 apagão de rádio menor"]),
-            _ => new(RiskLevel.Low, [f]),
+            { IsX: true, Magnitude: >= 10 } => new(RiskLevel.Critical, [summary, "X10+ — R4/R5 apagão de rádio extremo"]),
+            { IsX: true } => new(RiskLevel.High, [summary, "Classe X — R3 apagão de rádio forte"]),
+            { IsM: true, Magnitude: >= 5 } => new(RiskLevel.Moderate, [summary, "Classe M forte — R2 apagão de rádio"]),
+            { IsM: true } => new(RiskLevel.Low, [summary, "Classe M — R1 apagão de rádio menor"]),
+            _ => new(RiskLevel.Low, [summary]),
         };
     }
 
@@ -53,33 +56,33 @@ public sealed class SpaceWeatherRiskEngine(RiskPolicy policy)
         return new(level, factors);
     }
 
-    public RiskAssessment AssessKp(KpIndex kp)
+    public RiskAssessment AssessGeomagneticStorm(KpIndex kp)
     {
-        var f = $"Kp {kp} (G{kp.GScale})";
+        var summary = $"Kp {kp} (G{kp.GScale})";
         return kp.GScale switch
         {
-            >= 4 => new(RiskLevel.Critical, [f, "Tempestade geomagnética severa/extrema"]),
-            >= 2 => new(RiskLevel.High, [f, "Tempestade geomagnética moderada/forte"]),
-            1 => new(RiskLevel.Moderate, [f, "Tempestade geomagnética menor"]),
-            _ => new(RiskLevel.Low, [f]),
+            >= 4 => new(RiskLevel.Critical, [summary, "Tempestade geomagnética severa/extrema"]),
+            >= 2 => new(RiskLevel.High, [summary, "Tempestade geomagnética moderada/forte"]),
+            1 => new(RiskLevel.Moderate, [summary, "Tempestade geomagnética menor"]),
+            _ => new(RiskLevel.Low, [summary]),
         };
     }
 
     public RiskAssessment Assess(NearEarthObject neo)
     {
-        var a = neo.Approach;
-        var ld = a.MissDistanceLunar;
+        var approach = neo.Approach;
+        var missDistanceLunar = approach.MissDistanceLunar;
         var factors = new List<string>
         {
-            $"Distância de passagem {ld.ToString("0.00", Inv)} LD ({a.MissDistanceKm:N0} km)",
-            $"Velocidade relativa {a.RelativeVelocityKmS.ToString("0.0", Inv)} km/s",
+            $"Distância de passagem {missDistanceLunar.ToString("0.00", InvariantCulture)} LD ({approach.MissDistanceKm:N0} km)",
+            $"Velocidade relativa {approach.RelativeVelocityKmS.ToString("0.0", InvariantCulture)} km/s",
         };
         if (neo.IsPotentiallyHazardous) factors.Add("Classificado como potencialmente perigoso (PHA)");
         if (neo.IsSentryObject) factors.Add("Objeto monitorado pelo Sentry (risco de impacto)");
 
-        var close = ld <= Policy.NeoCloseApproachLunar;
-        var watch = ld <= Policy.NeoWatchApproachLunar;
-        var fast = a.RelativeVelocityKmS >= Policy.NeoHighVelocityKmS;
+        var close = missDistanceLunar <= Policy.NeoCloseApproachLunar;
+        var watch = missDistanceLunar <= Policy.NeoWatchApproachLunar;
+        var fast = approach.RelativeVelocityKmS >= Policy.NeoHighVelocityKmS;
         var large = neo.EstimatedDiameterMaxMeters >= Policy.NeoLargeDiameterMeters;
         if (large) factors.Add($"Diâmetro de até {neo.EstimatedDiameterMaxMeters:0} m");
 
@@ -100,10 +103,10 @@ public sealed class SpaceWeatherRiskEngine(RiskPolicy policy)
         var cmes = recentEvents.OfType<CoronalMassEjection>().ToList();
         var storms = recentEvents.OfType<GeomagneticStorm>().ToList();
 
-        var strongestFlare = flares.OrderByDescending(f => f.FlareClass.PeakFluxWm2).FirstOrDefault();
-        var earthCmes = cmes.Where(c => c.IsEarthDirected).ToList();
-        var maxObservedKp = storms.Count == 0 ? new KpIndex(0) : storms.Select(s => s.MaxKp).Max();
-        var maxPredictedKp = earthCmes.Select(c => c.PredictedKp?.Value ?? 0).DefaultIfEmpty(0).Max();
+        var strongestFlare = flares.OrderByDescending(flare => flare.FlareClass.PeakFluxWm2).FirstOrDefault();
+        var earthCmes = cmes.Where(cme => cme.IsEarthDirected).ToList();
+        var maxObservedKp = storms.Count == 0 ? new KpIndex(0) : storms.Select(storm => storm.MaxKp).Max();
+        var maxPredictedKp = earthCmes.Select(cme => cme.PredictedKp?.Value ?? 0).DefaultIfEmpty(0).Max();
 
         var strongFlare = strongestFlare?.FlareClass.IsStrong == true;
         var earthCme = earthCmes.Count > 0;
@@ -111,9 +114,9 @@ public sealed class SpaceWeatherRiskEngine(RiskPolicy policy)
 
         var factors = new List<string>();
         if (strongestFlare is not null) factors.Add($"Flare mais forte: {strongestFlare.FlareClass}");
-        if (earthCme) factors.Add($"{earthCmes.Count} CME(s) direcionada(s) à Terra, mais rápida a {earthCmes.Max(c => c.SpeedKmS ?? 0):0} km/s");
+        if (earthCme) factors.Add($"{earthCmes.Count} CME(s) direcionada(s) à Terra, mais rápida a {earthCmes.Max(cme => cme.SpeedKmS ?? 0):0} km/s");
         if (storms.Count > 0) factors.Add($"Kp máximo observado {maxObservedKp} (G{maxObservedKp.GScale})");
-        if (maxPredictedKp > 0) factors.Add($"Kp máximo previsto {maxPredictedKp.ToString("0.#", Inv)}");
+        if (maxPredictedKp > 0) factors.Add($"Kp máximo previsto {maxPredictedKp.ToString("0.#", InvariantCulture)}");
 
         RiskLevel level;
         if (strongFlare && earthCme && kpElevated)
@@ -133,7 +136,7 @@ public sealed class SpaceWeatherRiskEngine(RiskPolicy policy)
         }
         else
         {
-            var worst = recentEvents.Select(e => e.Risk).DefaultIfEmpty(RiskLevel.Low).Max();
+            var worst = recentEvents.Select(solarEvent => solarEvent.Risk).DefaultIfEmpty(RiskLevel.Low).Max();
             level = worst == RiskLevel.Critical && maxObservedKp.GScale < 4 ? RiskLevel.High : worst;
         }
 

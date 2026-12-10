@@ -20,7 +20,7 @@ public sealed class OutboxDispatcher(
     IOptions<OutboxOptions> options,
     ILogger<OutboxDispatcher> logger) : BackgroundService
 {
-    private readonly OutboxOptions _opt = options.Value;
+    private readonly OutboxOptions _options = options.Value;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -28,50 +28,56 @@ public sealed class OutboxDispatcher(
         {
             try
             {
-                while (await DispatchBatchAsync(stoppingToken) == _opt.BatchSize) { }
+                while (await DispatchBatchAsync(stoppingToken) == _options.BatchSize) { }
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
                 logger.LogError(ex, "Outbox dispatch cycle failed");
             }
 
-            await signal.WaitAsync(_opt.PollInterval, stoppingToken);
+            await signal.WaitAsync(_options.PollInterval, stoppingToken);
         }
     }
 
+    /// <summary>
+    /// Publica um lote pendente e devolve quantas mensagens foram publicadas com sucesso.
+    /// Se alguma falhar, o laço para e só tenta de novo no próximo intervalo, evitando gastar todas as tentativas de uma vez.
+    /// </summary>
     internal async Task<int> DispatchBatchAsync(CancellationToken ct)
     {
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<SpaceWeatherDbContext>();
 
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var batch = db.Database.IsNpgsql()
             ? await db.OutboxMessages
                 .FromSql($"""
                     SELECT * FROM "OutboxMessages"
-                    WHERE "ProcessedAtUtc" IS NULL AND "Attempts" < {_opt.MaxAttempts}
+                    WHERE "ProcessedAtUtc" IS NULL AND "Attempts" < {_options.MaxAttempts}
                     ORDER BY "OccurredAtUtc"
-                    LIMIT {_opt.BatchSize}
+                    LIMIT {_options.BatchSize}
                     FOR UPDATE SKIP LOCKED
                     """)
                 .ToListAsync(ct)
             : await db.OutboxMessages
-                .Where(m => m.ProcessedAtUtc == null && m.Attempts < _opt.MaxAttempts)
-                .OrderBy(m => m.OccurredAtUtc)
-                .Take(_opt.BatchSize)
+                .Where(message => message.ProcessedAtUtc == null && message.Attempts < _options.MaxAttempts)
+                .OrderBy(message => message.OccurredAtUtc)
+                .Take(_options.BatchSize)
                 .ToListAsync(ct);
 
+        var publishedCount = 0;
         foreach (var message in batch)
         {
             try
             {
-                if (!IntegrationEventTypes.ByName.TryGetValue(message.Type, out var type))
+                if (!IntegrationEventTypes.ByName.TryGetValue(message.Type, out var eventType))
                     throw new InvalidOperationException($"Unknown outbox message type '{message.Type}'.");
 
-                var integrationEvent = (IntegrationEvent)JsonSerializer.Deserialize(message.Payload, type, SpaceWeatherDbContext.Json)!;
+                var integrationEvent = (IntegrationEvent)JsonSerializer.Deserialize(message.Payload, eventType, SpaceWeatherDbContext.Json)!;
                 await bus.PublishAsync(integrationEvent, ct);
 
                 message.ProcessedAtUtc = DateTime.UtcNow;
+                publishedCount++;
                 telemetry.OutboxPublished.Add(1, new KeyValuePair<string, object?>("type", message.Type));
                 if (integrationEvent is AlertRaisedIntegrationEvent raised)
                 {
@@ -83,13 +89,15 @@ public sealed class OutboxDispatcher(
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
                 message.Attempts++;
-                message.LastError = ex.Message.Length > 500 ? ex.Message[..500] : ex.Message;
+                message.LastError = IngestionCheckpoint.Truncate(ex.Message);
                 logger.LogWarning(ex, "Failed to publish outbox message {Id} ({Type}), attempt {Attempt}", message.Id, message.Type, message.Attempts);
+                if (message.Attempts >= _options.MaxAttempts)
+                    logger.LogError("Outbox message {Id} ({Type}) gave up after {Attempts} attempts", message.Id, message.Type, message.Attempts);
             }
         }
 
         await db.SaveChangesAsync(ct);
-        await tx.CommitAsync(ct);
-        return batch.Count;
+        await transaction.CommitAsync(ct);
+        return publishedCount;
     }
 }

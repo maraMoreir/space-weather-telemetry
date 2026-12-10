@@ -32,8 +32,8 @@ public sealed class GeomagneticStorm : SolarEvent
     private void Map(GeomagneticStormData data)
     {
         StartTimeUtc = data.StartTimeUtc;
-        KpReadings = [.. data.KpReadings.OrderBy(r => r.ObservedAtUtc)];
-        MaxKp = new KpIndex(KpReadings.Count == 0 ? 0 : Math.Clamp(KpReadings.Max(r => r.Kp), 0, 9));
+        KpReadings = [.. data.KpReadings.OrderBy(reading => reading.ObservedAtUtc)];
+        MaxKp = new KpIndex(KpReadings.Count == 0 ? 0 : Math.Clamp(KpReadings.Max(reading => reading.Kp), 0, 9));
         SetCommon(null, null, data.Link, data.LinkedEventIds);
     }
 }

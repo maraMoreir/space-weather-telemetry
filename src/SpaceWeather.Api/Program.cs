@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.EntityFrameworkCore;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
@@ -19,25 +21,25 @@ builder.Services.AddSpaceWeatherSecurity(builder.Configuration, builder.Environm
 builder.Services.AddProblemDetails();
 builder.Services.AddOpenApi();
 builder.Services.AddHealthChecks().AddDbContextCheck<SpaceWeatherDbContext>("database", tags: ["ready"]);
-builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter()));
+builder.Services.ConfigureHttpJsonOptions(json => json.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 
 var otlpEndpoint = builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"];
 var consoleExporter = builder.Configuration.GetValue<bool>("Telemetry:ConsoleExporter");
 builder.Services.AddOpenTelemetry()
-    .ConfigureResource(r => r.AddService("space-weather-telemetry", serviceVersion: "1.0.0"))
-    .WithTracing(t =>
+    .ConfigureResource(resource => resource.AddService("space-weather-telemetry", serviceVersion: "1.0.0"))
+    .WithTracing(tracing =>
     {
-        t.AddSource(SpaceWeatherTelemetry.ActivitySourceName, "Microsoft.AspNetCore", "System.Net.Http", "Npgsql");
-        if (otlpEndpoint is not null) t.AddOtlpExporter();
-        if (consoleExporter) t.AddConsoleExporter();
+        tracing.AddSource(SpaceWeatherTelemetry.ActivitySourceName, "Microsoft.AspNetCore", "System.Net.Http", "Npgsql");
+        if (otlpEndpoint is not null) tracing.AddOtlpExporter();
+        if (consoleExporter) tracing.AddConsoleExporter();
     })
-    .WithMetrics(m =>
+    .WithMetrics(metrics =>
     {
-        m.AddMeter(SpaceWeatherTelemetry.MeterName,
+        metrics.AddMeter(SpaceWeatherTelemetry.MeterName,
             "Microsoft.AspNetCore.Hosting", "Microsoft.AspNetCore.Server.Kestrel", "Microsoft.AspNetCore.Http.Connections",
             "System.Net.Http", "System.Runtime");
-        if (otlpEndpoint is not null) m.AddOtlpExporter();
-        if (consoleExporter) m.AddConsoleExporter();
+        if (otlpEndpoint is not null) metrics.AddOtlpExporter();
+        if (consoleExporter) metrics.AddConsoleExporter();
     });
 
 var app = builder.Build();
@@ -53,10 +55,10 @@ app.UseStatusCodePages();
 app.UseDefaultFiles();
 app.UseStaticFiles(new StaticFileOptions
 {
-    OnPrepareResponse = ctx =>
+    OnPrepareResponse = staticFile =>
     {
-        if (ctx.File.Name.EndsWith(".html") || ctx.File.Name.EndsWith(".js") || ctx.File.Name.EndsWith(".css"))
-            ctx.Context.Response.Headers.CacheControl = "no-cache";
+        if (Path.GetExtension(staticFile.File.Name).ToLowerInvariant() is ".html" or ".js" or ".css")
+            staticFile.Context.Response.Headers.CacheControl = "no-cache";
     },
 });
 app.UseCors(CorsSettings.PolicyName);
@@ -69,7 +71,7 @@ app.MapClientConfig();
 app.MapSpaceWeatherApi();
 app.MapHub<SpaceWeatherHub>(SpaceWeatherHub.Path).RequireAuthorization(Policies.Read);
 app.MapHealthChecks("/health").ShortCircuit();
-app.MapHealthChecks("/health/live", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions { Predicate = _ => false }).ShortCircuit();
+app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false }).ShortCircuit();
 
 app.Run();
 

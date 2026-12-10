@@ -48,21 +48,21 @@ public sealed class RabbitMqBus(RabbitMqConnection connection) : IIntegrationEve
 {
     public async Task PublishAsync(IntegrationEvent integrationEvent, CancellationToken ct)
     {
-        var conn = await connection.GetAsync(ct);
-        await using var channel = await conn.CreateChannelAsync(
+        var rabbitConnection = await connection.GetAsync(ct);
+        await using var channel = await rabbitConnection.CreateChannelAsync(
             new CreateChannelOptions(publisherConfirmationsEnabled: true, publisherConfirmationTrackingEnabled: true), ct);
         await channel.ExchangeDeclareAsync(connection.Options.Exchange, ExchangeType.Fanout, durable: true, cancellationToken: ct);
 
-        var type = integrationEvent.GetType().Name;
+        var eventType = integrationEvent.GetType().Name;
         var body = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(integrationEvent, integrationEvent.GetType(), SpaceWeatherDbContext.Json));
-        var props = new BasicProperties
+        var properties = new BasicProperties
         {
             MessageId = integrationEvent.Id.ToString(),
-            Type = type,
+            Type = eventType,
             ContentType = "application/json",
             DeliveryMode = DeliveryModes.Persistent,
         };
-        await channel.BasicPublishAsync(connection.Options.Exchange, routingKey: type, mandatory: false, basicProperties: props, body: body, cancellationToken: ct);
+        await channel.BasicPublishAsync(connection.Options.Exchange, routingKey: eventType, mandatory: false, basicProperties: properties, body: body, cancellationToken: ct);
     }
 }
 
@@ -74,30 +74,30 @@ public sealed class RabbitMqConsumer(RabbitMqConnection connection, IServiceScop
         {
             try
             {
-                var conn = await connection.GetAsync(stoppingToken);
-                await using var channel = await conn.CreateChannelAsync(cancellationToken: stoppingToken);
+                var rabbitConnection = await connection.GetAsync(stoppingToken);
+                await using var channel = await rabbitConnection.CreateChannelAsync(cancellationToken: stoppingToken);
                 await channel.ExchangeDeclareAsync(connection.Options.Exchange, ExchangeType.Fanout, durable: true, cancellationToken: stoppingToken);
                 var queue = await channel.QueueDeclareAsync(queue: "", durable: false, exclusive: true, autoDelete: true, cancellationToken: stoppingToken);
                 await channel.QueueBindAsync(queue.QueueName, connection.Options.Exchange, routingKey: "", cancellationToken: stoppingToken);
 
                 var consumer = new AsyncEventingBasicConsumer(channel);
-                consumer.ReceivedAsync += async (_, ea) =>
+                consumer.ReceivedAsync += async (_, delivery) =>
                 {
                     try
                     {
-                        if (ea.BasicProperties.Type is { } typeName && IntegrationEventTypes.ByName.TryGetValue(typeName, out var type) &&
-                            JsonSerializer.Deserialize(ea.Body.Span, type, SpaceWeatherDbContext.Json) is IntegrationEvent e)
+                        if (delivery.BasicProperties.Type is { } typeName && IntegrationEventTypes.ByName.TryGetValue(typeName, out var eventType) &&
+                            JsonSerializer.Deserialize(delivery.Body.Span, eventType, SpaceWeatherDbContext.Json) is IntegrationEvent integrationEvent)
                         {
                             await using var scope = scopes.CreateAsyncScope();
                             await scope.ServiceProvider.GetRequiredService<IntegrationEventRouter>()
-                                .RouteAsync(IntegrationEventTypes.Wrap(e), stoppingToken);
+                                .RouteAsync(IntegrationEventTypes.Wrap(integrationEvent), stoppingToken);
                         }
-                        await channel.BasicAckAsync(ea.DeliveryTag, multiple: false, stoppingToken);
+                        await channel.BasicAckAsync(delivery.DeliveryTag, multiple: false, stoppingToken);
                     }
                     catch (Exception ex)
                     {
-                        logger.LogError(ex, "Failed to handle RabbitMQ message {MessageId}", ea.BasicProperties.MessageId);
-                        await channel.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: false, stoppingToken);
+                        logger.LogError(ex, "Failed to handle RabbitMQ message {MessageId}", delivery.BasicProperties.MessageId);
+                        await channel.BasicNackAsync(delivery.DeliveryTag, multiple: false, requeue: false, stoppingToken);
                     }
                 };
                 await channel.BasicConsumeAsync(queue.QueueName, autoAck: false, consumer, stoppingToken);

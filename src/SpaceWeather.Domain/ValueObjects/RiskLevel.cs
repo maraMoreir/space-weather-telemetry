@@ -43,15 +43,15 @@ public readonly record struct RiskLevel : IComparable<RiskLevel>
         return false;
     }
 
-    public static RiskLevel Max(RiskLevel a, RiskLevel b) => a.Severity >= b.Severity ? a : b;
+    public static RiskLevel Max(RiskLevel left, RiskLevel right) => left.Severity >= right.Severity ? left : right;
 
     public RiskLevel Escalate(int steps = 1) => FromSeverity(Severity + steps);
 
     public int CompareTo(RiskLevel other) => Severity.CompareTo(other.Severity);
-    public static bool operator >(RiskLevel a, RiskLevel b) => a.Severity > b.Severity;
-    public static bool operator <(RiskLevel a, RiskLevel b) => a.Severity < b.Severity;
-    public static bool operator >=(RiskLevel a, RiskLevel b) => a.Severity >= b.Severity;
-    public static bool operator <=(RiskLevel a, RiskLevel b) => a.Severity <= b.Severity;
+    public static bool operator >(RiskLevel left, RiskLevel right) => left.Severity > right.Severity;
+    public static bool operator <(RiskLevel left, RiskLevel right) => left.Severity < right.Severity;
+    public static bool operator >=(RiskLevel left, RiskLevel right) => left.Severity >= right.Severity;
+    public static bool operator <=(RiskLevel left, RiskLevel right) => left.Severity <= right.Severity;
 
     public override string ToString() => Name ?? nameof(Low);
 }

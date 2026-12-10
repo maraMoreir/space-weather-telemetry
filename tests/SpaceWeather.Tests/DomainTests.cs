@@ -16,10 +16,10 @@ public class ValueObjectTests
     [InlineData("X", 'X', 1.0, true)]
     public void FlareClass_parses_and_classifies(string raw, char letter, double magnitude, bool strong)
     {
-        var fc = FlareClass.Parse(raw);
-        Assert.Equal(letter, fc.Letter);
-        Assert.Equal(magnitude, fc.Magnitude, 3);
-        Assert.Equal(strong, fc.IsStrong);
+        var flareClass = FlareClass.Parse(raw);
+        Assert.Equal(letter, flareClass.Letter);
+        Assert.Equal(magnitude, flareClass.Magnitude, 3);
+        Assert.Equal(strong, flareClass.IsStrong);
     }
 
     [Fact]
@@ -40,7 +40,7 @@ public class ValueObjectTests
     [InlineData(5.0, 1)]
     [InlineData(7.67, 3)]
     [InlineData(9.0, 5)]
-    public void KpIndex_maps_to_noaa_g_scale(double kp, int g) => Assert.Equal(g, new KpIndex(kp).GScale);
+    public void KpIndex_maps_to_noaa_g_scale(double kp, int expectedGScale) => Assert.Equal(expectedGScale, new KpIndex(kp).GScale);
 
     [Fact]
     public void KpIndex_rejects_out_of_range() => Assert.Throws<ArgumentOutOfRangeException>(() => new KpIndex(9.5));
@@ -63,19 +63,19 @@ public class RiskEngineTests
 {
     private readonly SpaceWeatherRiskEngine _engine = new(RiskPolicy.Default);
 
-    internal static SolarFlare Flare(string cls, DateTime? at = null) => SolarFlare.Create(
-        new SolarFlareData($"FLR-{cls}-{Guid.NewGuid():N}", at ?? DateTime.UtcNow.AddHours(-5), null, null, FlareClass.Parse(cls), "S10W10", 14000, null, []), "h");
+    internal static SolarFlare Flare(string flareClass, DateTime? startTimeUtc = null) => SolarFlare.Create(
+        new SolarFlareData($"FLR-{flareClass}-{Guid.NewGuid():N}", startTimeUtc ?? DateTime.UtcNow.AddHours(-5), null, null, FlareClass.Parse(flareClass), "S10W10", 14000, null, []), "h");
 
-    internal static CoronalMassEjection Cme(double speed, bool earth, double? kp = null, DateTime? at = null) => CoronalMassEjection.Create(
-        new CmeData($"CME-{Guid.NewGuid():N}", at ?? DateTime.UtcNow.AddHours(-4), speed, 40, 0, 0, "O", earth,
-            earth ? DateTime.UtcNow.AddHours(20) : null, kp is { } k ? new KpIndex(k) : null, null, null, null, null, []), "h");
+    internal static CoronalMassEjection Cme(double speed, bool isEarthDirected, double? kp = null, DateTime? startTimeUtc = null) => CoronalMassEjection.Create(
+        new CmeData($"CME-{Guid.NewGuid():N}", startTimeUtc ?? DateTime.UtcNow.AddHours(-4), speed, 40, 0, 0, "O", isEarthDirected,
+            isEarthDirected ? DateTime.UtcNow.AddHours(20) : null, kp is { } predictedKp ? new KpIndex(predictedKp) : null, null, null, null, null, []), "h");
 
-    internal static GeomagneticStorm Storm(double kp, DateTime? at = null) => GeomagneticStorm.Create(
-        new GeomagneticStormData($"GST-{Guid.NewGuid():N}", at ?? DateTime.UtcNow.AddHours(-2), [new KpReading(DateTime.UtcNow.AddHours(-2), kp, "NOAA")], null, []), "h");
+    internal static GeomagneticStorm Storm(double kp, DateTime? startTimeUtc = null) => GeomagneticStorm.Create(
+        new GeomagneticStormData($"GST-{Guid.NewGuid():N}", startTimeUtc ?? DateTime.UtcNow.AddHours(-2), [new KpReading(DateTime.UtcNow.AddHours(-2), kp, "NOAA")], null, []), "h");
 
-    internal static NearEarthObject Neo(double ld, double vel, bool pha, double diamMax = 50) => NearEarthObject.Create(
-        new NearEarthObjectData("3000001", "(2026 TEST)", null, 22, diamMax / 2, diamMax, pha, false,
-            new OrbitalApproach(DateTime.UtcNow.AddDays(1), ld * OrbitalApproach.KmPerLunarDistance, vel, pha)), "h");
+    internal static NearEarthObject Neo(double missDistanceLunar, double velocityKmS, bool isHazardous, double maxDiameterMeters = 50) => NearEarthObject.Create(
+        new NearEarthObjectData("3000001", "(2026 TEST)", null, 22, maxDiameterMeters / 2, maxDiameterMeters, isHazardous, false,
+            new OrbitalApproach(DateTime.UtcNow.AddDays(1), missDistanceLunar * OrbitalApproach.KmPerLunarDistance, velocityKmS, isHazardous)), "h");
 
     [Theory]
     [InlineData("C5.0", "Low")]
@@ -83,7 +83,7 @@ public class RiskEngineTests
     [InlineData("M6.1", "Moderate")]
     [InlineData("X1.1", "High")]
     [InlineData("X12", "Critical")]
-    public void Flare_rules(string cls, string expected) => Assert.Equal(expected, _engine.Assess(Flare(cls)).Level.Name);
+    public void Flare_rules(string flareClass, string expected) => Assert.Equal(expected, _engine.Assess(Flare(flareClass)).Level.Name);
 
     [Theory]
     [InlineData(2500, false, null, "Moderate")]
@@ -92,8 +92,8 @@ public class RiskEngineTests
     [InlineData(1200, true, null, "High")]
     [InlineData(900, true, 8.0, "Critical")]
     [InlineData(2100, true, null, "Critical")]
-    public void Cme_rules(double speed, bool earth, double? kp, string expected) =>
-        Assert.Equal(expected, _engine.Assess(Cme(speed, earth, kp)).Level.Name);
+    public void Cme_rules(double speed, bool isEarthDirected, double? kp, string expected) =>
+        Assert.Equal(expected, _engine.Assess(Cme(speed, isEarthDirected, kp)).Level.Name);
 
     [Theory]
     [InlineData(4.0, "Low")]
@@ -109,22 +109,22 @@ public class RiskEngineTests
     [InlineData(0.8, 8, false, "Moderate")]
     [InlineData(3.0, 8, true, "Moderate")]
     [InlineData(30, 25, true, "Low")]
-    public void Neo_rules(double ld, double vel, bool pha, string expected) =>
-        Assert.Equal(expected, _engine.Assess(Neo(ld, vel, pha)).Level.Name);
+    public void Neo_rules(double missDistanceLunar, double velocityKmS, bool isHazardous, string expected) =>
+        Assert.Equal(expected, _engine.Assess(Neo(missDistanceLunar, velocityKmS, isHazardous)).Level.Name);
 
     [Fact]
     public void Composite_strong_flare_plus_earth_cme_plus_high_kp_is_critical()
     {
-        SolarEvent[] events = [Flare("X2.0"), Cme(1300, earth: true), Storm(7.33)];
+        SolarEvent[] events = [Flare("X2.0"), Cme(1300, isEarthDirected: true), Storm(7.33)];
         var result = _engine.AssessSituation(events);
         Assert.Equal(RiskLevel.Critical, result.Level);
-        Assert.Contains(result.Factors, f => f.StartsWith("REGRA: flare forte + CME direcionada à Terra"));
+        Assert.Contains(result.Factors, factor => factor.StartsWith("REGRA: flare forte + CME direcionada à Terra"));
     }
 
     [Fact]
     public void Composite_strong_flare_plus_earth_cme_without_storm_is_high()
     {
-        SolarEvent[] events = [Flare("M7.0"), Cme(900, earth: true)];
+        SolarEvent[] events = [Flare("M7.0"), Cme(900, isEarthDirected: true)];
         Assert.Equal(RiskLevel.High, _engine.AssessSituation(events).Level);
     }
 
@@ -147,9 +147,9 @@ public class AggregateEventTests
     [Fact]
     public void Escalation_to_critical_raises_CriticalSpaceWeatherDetected_once()
     {
-        var cme = RiskEngineTests.Cme(2200, earth: true);
+        var cme = RiskEngineTests.Cme(2200, isEarthDirected: true);
         cme.ApplyAssessment(_engine.Assess(cme));
-        Assert.Contains(cme.DomainEvents, e => e is CriticalSpaceWeatherDetected);
+        Assert.Contains(cme.DomainEvents, domainEvent => domainEvent is CriticalSpaceWeatherDetected);
         cme.ClearDomainEvents();
 
         cme.ApplyAssessment(_engine.Assess(cme));
@@ -159,7 +159,7 @@ public class AggregateEventTests
     [Fact]
     public void Hazardous_approach_raised_only_on_upward_transition_to_high_or_more()
     {
-        var neo = RiskEngineTests.Neo(0.3, 20, pha: true);
+        var neo = RiskEngineTests.Neo(0.3, 20, isHazardous: true);
         neo.ApplyAssessment(_engine.Assess(neo));
         var evt = Assert.Single(neo.DomainEvents.OfType<HazardousApproachIdentified>());
         Assert.Equal(RiskLevel.Critical, evt.Level);
@@ -172,10 +172,10 @@ public class AggregateEventTests
     [Fact]
     public void Condition_raises_change_and_critical_events()
     {
-        var c = SpaceWeatherCondition.CreateGlobal();
-        c.Apply(new RiskAssessment(RiskLevel.Critical, ["x"]));
-        Assert.Contains(c.DomainEvents, e => e is SpaceWeatherConditionChanged);
-        Assert.Contains(c.DomainEvents, e => e is CriticalSpaceWeatherDetected { Source: "Composite" });
+        var condition = SpaceWeatherCondition.CreateGlobal();
+        condition.Apply(new RiskAssessment(RiskLevel.Critical, ["fator"]));
+        Assert.Contains(condition.DomainEvents, domainEvent => domainEvent is SpaceWeatherConditionChanged);
+        Assert.Contains(condition.DomainEvents, domainEvent => domainEvent is CriticalSpaceWeatherDetected { Kind: null });
     }
 
     [Fact]

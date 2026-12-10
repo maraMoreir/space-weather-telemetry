@@ -5,6 +5,9 @@ using System.Text.Json.Nodes;
 
 namespace SpaceWeather.Infrastructure.Nasa;
 
+/// <summary>
+/// Ordena as chaves do JSON e calcula o SHA-256, para detectar se a NASA revisou um registro já ingerido.
+/// </summary>
 public static class PayloadNormalizer
 {
     public static (string NormalizedJson, string Hash) Normalize(JsonElement element)
@@ -19,10 +22,10 @@ public static class PayloadNormalizer
 
     private static JsonNode? Canonicalize(JsonNode? node) => node switch
     {
-        JsonObject obj => new JsonObject(obj
-            .OrderBy(p => p.Key, StringComparer.Ordinal)
-            .Select(p => KeyValuePair.Create(p.Key, Canonicalize(p.Value?.DeepClone())))),
-        JsonArray arr => new JsonArray([.. arr.Select(i => Canonicalize(i?.DeepClone()))]),
+        JsonObject jsonObject => new JsonObject(jsonObject
+            .OrderBy(property => property.Key, StringComparer.Ordinal)
+            .Select(property => KeyValuePair.Create(property.Key, Canonicalize(property.Value?.DeepClone())))),
+        JsonArray jsonArray => new JsonArray([.. jsonArray.Select(item => Canonicalize(item?.DeepClone()))]),
         _ => node?.DeepClone(),
     };
 }

@@ -29,10 +29,10 @@ public class RequestBudgetTests
         public void Dispose() { }
     }
 
-    private static (NasaRequestBudget Budget, Clock Clock) Create(NasaOptions o)
+    private static (NasaRequestBudget Budget, Clock Clock) Create(NasaOptions nasaOptions)
     {
         var clock = new Clock(new DateTimeOffset(2026, 12, 9, 10, 30, 0, TimeSpan.Zero));
-        return (new NasaRequestBudget(new Monitor(o), clock, new SpaceWeatherTelemetry(new MeterFactory()), NullLogger<NasaRequestBudget>.Instance), clock);
+        return (new NasaRequestBudget(new Monitor(nasaOptions), clock, new SpaceWeatherTelemetry(new MeterFactory()), NullLogger<NasaRequestBudget>.Instance), clock);
     }
 
     [Fact]
@@ -48,7 +48,7 @@ public class RequestBudgetTests
     public void Refuses_locally_once_hourly_budget_is_used_and_recovers_after_an_hour()
     {
         var (budget, clock) = Create(new NasaOptions { ApiKey = "DEMO_KEY", Budget = new() { MaxRequestsPerHour = 3, MaxRequestsPerDay = 10 } });
-        for (var i = 0; i < 3; i++) budget.Reserve("/DONKI/FLR");
+        for (var request = 0; request < 3; request++) budget.Reserve("/DONKI/FLR");
         Assert.Throws<NasaBudgetExceededException>(() => budget.Reserve("/DONKI/FLR"));
 
         clock.Now = clock.Now.AddMinutes(61);
@@ -71,7 +71,7 @@ public class RequestBudgetTests
     public void Remaining_zero_from_nasa_pauses_until_next_hour()
     {
         var (budget, clock) = Create(new NasaOptions { ApiKey = "key" });
-        budget.Observe(0);
+        budget.ApplyRemainingQuota(0);
         Assert.Throws<NasaBudgetExceededException>(() => budget.Reserve("a"));
         clock.Now = clock.Now.AddMinutes(31);
         budget.Reserve("a");
@@ -83,8 +83,8 @@ public class LockTests
     [Fact]
     public void Advisory_lock_keys_are_stable_and_distinct()
     {
-        Assert.Equal(PostgresAdvisoryLock.KeyFor("ingestion:DONKI ingestion"), PostgresAdvisoryLock.KeyFor("ingestion:DONKI ingestion"));
-        Assert.NotEqual(PostgresAdvisoryLock.KeyFor("ingestion:DONKI ingestion"), PostgresAdvisoryLock.KeyFor("ingestion:NeoWs ingestion"));
+        Assert.Equal(PostgresAdvisoryLock.KeyFor("ingestion:donki"), PostgresAdvisoryLock.KeyFor("ingestion:donki"));
+        Assert.NotEqual(PostgresAdvisoryLock.KeyFor("ingestion:donki"), PostgresAdvisoryLock.KeyFor("ingestion:neows"));
     }
 
     [Fact]
@@ -126,46 +126,46 @@ public class PostgresConnectionTests
 {
     private static Microsoft.Extensions.Configuration.IConfiguration Config(params (string Key, string Value)[] values) =>
         new Microsoft.Extensions.Configuration.ConfigurationBuilder()
-            .AddInMemoryCollection(values.Select(v => new KeyValuePair<string, string?>(v.Key, v.Value)))
+            .AddInMemoryCollection(values.Select(setting => new KeyValuePair<string, string?>(setting.Key, setting.Value)))
             .Build();
 
     [Fact]
     public void Neon_style_url_is_converted_to_npgsql_format()
     {
-        var cs = SpaceWeather.Infrastructure.Persistence.PostgresConnection.FromUrl(
+        var connectionString = SpaceWeather.Infrastructure.Persistence.PostgresConnection.FromUrl(
             "postgresql://neondb_owner:p%40ss@ep-cool-1234.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require");
-        var b = new Npgsql.NpgsqlConnectionStringBuilder(cs);
-        Assert.Equal("ep-cool-1234.us-east-2.aws.neon.tech", b.Host);
-        Assert.Equal(5432, b.Port);
-        Assert.Equal("neondb", b.Database);
-        Assert.Equal("neondb_owner", b.Username);
-        Assert.Equal("p@ss", b.Password);
-        Assert.Equal(Npgsql.SslMode.Require, b.SslMode);
-        Assert.Equal(Npgsql.ChannelBinding.Require, b.ChannelBinding);
+        var builder = new Npgsql.NpgsqlConnectionStringBuilder(connectionString);
+        Assert.Equal("ep-cool-1234.us-east-2.aws.neon.tech", builder.Host);
+        Assert.Equal(5432, builder.Port);
+        Assert.Equal("neondb", builder.Database);
+        Assert.Equal("neondb_owner", builder.Username);
+        Assert.Equal("p@ss", builder.Password);
+        Assert.Equal(Npgsql.SslMode.Require, builder.SslMode);
+        Assert.Equal(Npgsql.ChannelBinding.Require, builder.ChannelBinding);
     }
 
     [Fact]
     public void Unpooled_url_wins_over_pooled_url_and_appsettings()
     {
-        var cs = SpaceWeather.Infrastructure.Persistence.PostgresConnection.Resolve(Config(
+        var connectionString = SpaceWeather.Infrastructure.Persistence.PostgresConnection.Resolve(Config(
             ("ConnectionStrings:SpaceWeather", "Host=localhost;Database=local"),
             ("DATABASE_URL", "postgresql://u:p@ep-x-pooler.neon.tech/db"),
             ("DATABASE_URL_UNPOOLED", "postgresql://u:p@ep-x.neon.tech/db")));
-        Assert.Equal("ep-x.neon.tech", new Npgsql.NpgsqlConnectionStringBuilder(cs).Host);
+        Assert.Equal("ep-x.neon.tech", new Npgsql.NpgsqlConnectionStringBuilder(connectionString).Host);
     }
 
     [Fact]
     public void Connection_string_setting_may_hold_a_url()
     {
-        var cs = SpaceWeather.Infrastructure.Persistence.PostgresConnection.Resolve(Config(
+        var connectionString = SpaceWeather.Infrastructure.Persistence.PostgresConnection.Resolve(Config(
             ("ConnectionStrings:SpaceWeather", "postgresql://u:p@ep-x.neon.tech/neondb?sslmode=require")));
-        Assert.Equal("ep-x.neon.tech", new Npgsql.NpgsqlConnectionStringBuilder(cs).Host);
+        Assert.Equal("ep-x.neon.tech", new Npgsql.NpgsqlConnectionStringBuilder(connectionString).Host);
     }
 
     [Fact]
     public void Falls_back_to_connection_string_when_no_url_is_set()
     {
-        var cs = SpaceWeather.Infrastructure.Persistence.PostgresConnection.Resolve(Config(("ConnectionStrings:SpaceWeather", "Host=localhost;Database=local")));
-        Assert.Equal("Host=localhost;Database=local", cs);
+        var connectionString = SpaceWeather.Infrastructure.Persistence.PostgresConnection.Resolve(Config(("ConnectionStrings:SpaceWeather", "Host=localhost;Database=local")));
+        Assert.Equal("Host=localhost;Database=local", connectionString);
     }
 }

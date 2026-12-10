@@ -13,6 +13,7 @@ public abstract class PeriodicIngestionWorker(IServiceScopeFactory scopes, IDist
     protected abstract TimeSpan Interval { get; }
     protected abstract TimeSpan StartupDelay { get; }
     protected abstract string Name { get; }
+    protected abstract string LockKey { get; }
     protected abstract Task RunOnceAsync(IServiceProvider services, CancellationToken ct);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -29,7 +30,7 @@ public abstract class PeriodicIngestionWorker(IServiceScopeFactory scopes, IDist
         {
             try
             {
-                await using var handle = await distributedLock.TryAcquireAsync($"ingestion:{Name}", stoppingToken);
+                await using var handle = await distributedLock.TryAcquireAsync(LockKey, stoppingToken);
                 if (handle is not null)
                 {
                     await using var scope = scopes.CreateAsyncScope();
@@ -51,6 +52,7 @@ public sealed class DonkiIngestionWorker(IServiceScopeFactory scopes, IDistribut
     protected override TimeSpan Interval => options.Value.Donki.Interval;
     protected override TimeSpan StartupDelay => options.Value.Donki.StartupDelay;
     protected override string Name => "DONKI ingestion";
+    protected override string LockKey => "ingestion:donki";
 
     protected override Task RunOnceAsync(IServiceProvider services, CancellationToken ct) =>
         services.GetRequiredService<DonkiIngestionService>().RunAsync(ct);
@@ -63,6 +65,7 @@ public sealed class NeoWsIngestionWorker(IServiceScopeFactory scopes, IDistribut
     protected override TimeSpan Interval => options.Value.NeoWs.Interval;
     protected override TimeSpan StartupDelay => options.Value.NeoWs.StartupDelay;
     protected override string Name => "NeoWs ingestion";
+    protected override string LockKey => "ingestion:neows";
 
     protected override Task RunOnceAsync(IServiceProvider services, CancellationToken ct) =>
         services.GetRequiredService<NeoWsIngestionService>().RunAsync(ct);

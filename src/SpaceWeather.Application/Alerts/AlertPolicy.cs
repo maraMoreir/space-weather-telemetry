@@ -7,53 +7,57 @@ using SpaceWeather.Domain.ValueObjects;
 
 namespace SpaceWeather.Application.Alerts;
 
+/// <summary>
+/// Decide quais eventos de domínio viram alertas para o operador. Eventos que não exigem atenção retornam <c>null</c>.
+/// </summary>
 public static class AlertPolicy
 {
     public static SpaceWeatherAlert? ToAlert(IDomainEvent domainEvent) => domainEvent switch
     {
-        CriticalSpaceWeatherDetected { ExternalId: null } c => SpaceWeatherAlert.Raise(
+        CriticalSpaceWeatherDetected { Kind: null } composite => SpaceWeatherAlert.Raise(
             AlertCategory.CompositeSpaceWeather, RiskLevel.Critical,
             "Condições CRÍTICAS de clima espacial",
             "A atividade solar combinada indica impacto geomagnético/de rádio severo na Terra.",
-            null, nameof(CriticalSpaceWeatherDetected), c.Factors, c.EventTimeUtc),
+            null, nameof(CriticalSpaceWeatherDetected), composite.Factors, composite.EventTimeUtc),
 
-        CriticalSpaceWeatherDetected c => SpaceWeatherAlert.Raise(
-            CategoryFor(c.Source), RiskLevel.Critical,
-            $"CRÍTICO: evento {c.Source.Replace("DONKI/", "")} {c.ExternalId}",
-            $"O evento {c.ExternalId} subiu de {Label(c.PreviousLevel)} para {Label(RiskLevel.Critical)}.",
-            c.ExternalId, nameof(CriticalSpaceWeatherDetected), c.Factors, c.EventTimeUtc),
+        CriticalSpaceWeatherDetected { Kind: { } kind } critical => SpaceWeatherAlert.Raise(
+            CategoryFor(kind), RiskLevel.Critical,
+            $"CRÍTICO: evento {kind} {critical.ExternalId}",
+            $"O evento {critical.ExternalId} subiu de {Label(critical.PreviousLevel)} para {Label(RiskLevel.Critical)}.",
+            critical.ExternalId, nameof(CriticalSpaceWeatherDetected), critical.Factors, critical.EventTimeUtc),
 
-        HazardousApproachIdentified h => SpaceWeatherAlert.Raise(
-            AlertCategory.NearEarthObject, h.Level,
-            $"Aproximação perigosa: {h.Name}",
+        HazardousApproachIdentified approach => SpaceWeatherAlert.Raise(
+            AlertCategory.NearEarthObject, approach.Level,
+            $"Aproximação perigosa: {approach.Name}",
             string.Create(CultureInfo.InvariantCulture,
-                $"{h.Name} passa a {h.MissDistanceLunar:0.00} DL (distâncias lunares), {h.RelativeVelocityKmS:0.0} km/s em {h.ApproachTimeUtc:yyyy-MM-dd HH:mm}Z."),
-            h.ExternalId, nameof(HazardousApproachIdentified), h.Factors, h.ApproachTimeUtc),
+                $"{approach.Name} passa a {approach.MissDistanceLunar:0.00} DL (distâncias lunares), {approach.RelativeVelocityKmS:0.0} km/s em {approach.ApproachTimeUtc:yyyy-MM-dd HH:mm}Z."),
+            approach.ExternalId, nameof(HazardousApproachIdentified), approach.Factors, approach.ApproachTimeUtc),
 
-        SolarEventRiskChanged { CurrentLevel.Severity: 2 } r when r.CurrentLevel > r.PreviousLevel => SpaceWeatherAlert.Raise(
-            CategoryFor(r.Kind), r.CurrentLevel,
-            $"{Describe(r.Kind)} {r.ExternalId} classificado como {Label(RiskLevel.High)}",
-            $"{Describe(r.Kind)} {r.ExternalId} subiu de {Label(r.PreviousLevel)} para {Label(r.CurrentLevel)}.",
-            r.ExternalId, nameof(SolarEventRiskChanged), r.Factors, r.EventTimeUtc),
+        SolarEventRiskChanged riskChange when EscalatedToHigh(riskChange.PreviousLevel, riskChange.CurrentLevel) => SpaceWeatherAlert.Raise(
+            CategoryFor(riskChange.Kind), riskChange.CurrentLevel,
+            $"{Describe(riskChange.Kind)} {riskChange.ExternalId} classificado como {Label(RiskLevel.High)}",
+            $"{Describe(riskChange.Kind)} {riskChange.ExternalId} subiu de {Label(riskChange.PreviousLevel)} para {Label(riskChange.CurrentLevel)}.",
+            riskChange.ExternalId, nameof(SolarEventRiskChanged), riskChange.Factors, riskChange.EventTimeUtc),
 
-        SpaceWeatherConditionChanged { CurrentLevel.Severity: 2 } c when c.CurrentLevel > c.PreviousLevel => SpaceWeatherAlert.Raise(
-            AlertCategory.CompositeSpaceWeather, c.CurrentLevel,
+        SpaceWeatherConditionChanged conditionChange when EscalatedToHigh(conditionChange.PreviousLevel, conditionChange.CurrentLevel) => SpaceWeatherAlert.Raise(
+            AlertCategory.CompositeSpaceWeather, conditionChange.CurrentLevel,
             "Condição de clima espacial elevada para Alto",
-            $"A condição composta subiu de {Label(c.PreviousLevel)} para {Label(c.CurrentLevel)}.",
-            null, nameof(SpaceWeatherConditionChanged), c.Factors, c.OccurredAtUtc),
+            $"A condição composta subiu de {Label(conditionChange.PreviousLevel)} para {Label(conditionChange.CurrentLevel)}.",
+            null, nameof(SpaceWeatherConditionChanged), conditionChange.Factors, conditionChange.OccurredAtUtc),
 
         _ => null,
     };
 
-    private static AlertCategory CategoryFor(string source) => source switch
+    private static bool EscalatedToHigh(RiskLevel previous, RiskLevel current) =>
+        current == RiskLevel.High && current > previous;
+
+    private static AlertCategory CategoryFor(SolarEventKind kind) => kind switch
     {
-        "DONKI/FLR" => AlertCategory.SolarFlare,
-        "DONKI/CME" => AlertCategory.CoronalMassEjection,
-        "DONKI/GST" => AlertCategory.GeomagneticStorm,
+        SolarEventKind.FLR => AlertCategory.SolarFlare,
+        SolarEventKind.CME => AlertCategory.CoronalMassEjection,
+        SolarEventKind.GST => AlertCategory.GeomagneticStorm,
         _ => AlertCategory.CompositeSpaceWeather,
     };
-
-    private static AlertCategory CategoryFor(SolarEventKind kind) => CategoryFor($"DONKI/{kind}");
 
     private static string Label(RiskLevel level) => level.Severity switch
     {

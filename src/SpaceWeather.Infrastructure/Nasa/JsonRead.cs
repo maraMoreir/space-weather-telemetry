@@ -3,38 +3,43 @@ using System.Text.Json;
 
 namespace SpaceWeather.Infrastructure.Nasa;
 
+/// <summary>
+/// Leitura tolerante do JSON da NASA: campos ausentes, nulos ou com tipo inesperado viram <c>null</c> em vez de exceção.
+/// </summary>
 internal static class JsonRead
 {
-    extension(JsonElement e)
+    extension(JsonElement element)
     {
         public JsonElement? this[string name] =>
-            e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind != JsonValueKind.Null ? v : null;
+            element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var property) && property.ValueKind != JsonValueKind.Null
+                ? property
+                : null;
 
-        public string? Str(string name) => e[name] is { } v
-            ? v.ValueKind == JsonValueKind.String ? v.GetString() : v.GetRawText()
+        public string? GetStringOrNull(string name) => element[name] is { } property
+            ? property.ValueKind == JsonValueKind.String ? property.GetString() : property.GetRawText()
             : null;
 
-        public double? Num(string name) => e[name] is { } v ? v.ValueKind switch
+        public double? GetNumberOrNull(string name) => element[name] is { } property ? property.ValueKind switch
         {
-            JsonValueKind.Number => v.GetDouble(),
-            JsonValueKind.String when double.TryParse(v.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var d) => d,
+            JsonValueKind.Number => property.GetDouble(),
+            JsonValueKind.String when double.TryParse(property.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var number) => number,
             _ => null,
         } : null;
 
-        public bool Bool(string name) => e[name] is { ValueKind: JsonValueKind.True };
+        public bool IsTrue(string name) => element[name] is { ValueKind: JsonValueKind.True };
 
-        public DateTime? Time(string name) => ParseTime(e.Str(name));
+        public DateTime? GetUtcDateTimeOrNull(string name) => ParseUtc(element.GetStringOrNull(name));
 
-        public IEnumerable<JsonElement> Arr(string name) =>
-            e[name] is { ValueKind: JsonValueKind.Array } a ? a.EnumerateArray() : [];
+        public IEnumerable<JsonElement> EnumerateArrayOrEmpty(string name) =>
+            element[name] is { ValueKind: JsonValueKind.Array } array ? array.EnumerateArray() : [];
 
-        public IReadOnlyList<string> LinkedIds() =>
-            [.. e.Arr("linkedEvents").Select(l => l.Str("activityID")).OfType<string>()];
+        public IReadOnlyList<string> GetLinkedActivityIds() =>
+            [.. element.EnumerateArrayOrEmpty("linkedEvents").Select(linked => linked.GetStringOrNull("activityID")).OfType<string>()];
     }
 
-    public static DateTime? ParseTime(string? s) =>
-        DateTime.TryParse(s, CultureInfo.InvariantCulture,
-            DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var dt)
-            ? DateTime.SpecifyKind(dt, DateTimeKind.Utc)
+    public static DateTime? ParseUtc(string? text) =>
+        DateTime.TryParse(text, CultureInfo.InvariantCulture,
+            DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var parsed)
+            ? DateTime.SpecifyKind(parsed, DateTimeKind.Utc)
             : null;
 }

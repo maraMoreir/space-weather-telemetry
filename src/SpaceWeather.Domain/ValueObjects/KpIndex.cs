@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace SpaceWeather.Domain.ValueObjects;
 
 public readonly record struct KpIndex : IComparable<KpIndex>
@@ -25,7 +27,7 @@ public readonly record struct KpIndex : IComparable<KpIndex>
 
     public int CompareTo(KpIndex other) => Value.CompareTo(other.Value);
 
-    public static KpIndex Max(KpIndex a, KpIndex b) => a.Value >= b.Value ? a : b;
+    public static KpIndex Max(KpIndex left, KpIndex right) => left.Value >= right.Value ? left : right;
 
-    public override string ToString() => Value.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+    public override string ToString() => Value.ToString("0.##", CultureInfo.InvariantCulture);
 }

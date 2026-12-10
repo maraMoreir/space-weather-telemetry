@@ -23,7 +23,7 @@ public readonly record struct FlareClass
     public bool IsStrong => IsX || (IsM && Magnitude >= 5.0);
 
     public static FlareClass Parse(string value) =>
-        TryParse(value, out var fc) ? fc : throw new FormatException($"Invalid flare class '{value}'.");
+        TryParse(value, out var flareClass) ? flareClass : throw new FormatException($"Invalid flare class '{value}'.");
 
     public static bool TryParse(string? value, out FlareClass flareClass)
     {

@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.SignalR;
 using SpaceWeather.Application.Abstractions;
 using SpaceWeather.Application.Contracts;
+using SpaceWeather.Domain.ValueObjects;
 
 namespace SpaceWeather.Api.Realtime;
 
@@ -25,11 +26,11 @@ public sealed class SpaceWeatherHub : Hub<ISpaceWeatherClient>
 
     public override async Task OnConnectedAsync()
     {
-        var only = Context.GetHttpContext()?.Request.Query["groups"].ToString();
-        var groups = string.IsNullOrWhiteSpace(only)
+        var requestedGroups = Context.GetHttpContext()?.Request.Query["groups"].ToString();
+        var groups = string.IsNullOrWhiteSpace(requestedGroups)
             ? [HubGroups.AllTelemetry]
-            : only.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(HubGroups.Known.Contains);
-        foreach (var g in groups) await Groups.AddToGroupAsync(Context.ConnectionId, g);
+            : requestedGroups.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(HubGroups.Known.Contains);
+        foreach (var group in groups) await Groups.AddToGroupAsync(Context.ConnectionId, group);
         await base.OnConnectedAsync();
     }
 
@@ -44,15 +45,13 @@ public sealed class SpaceWeatherHub : Hub<ISpaceWeatherClient>
 
 public sealed class SignalRRealtimeNotifier(IHubContext<SpaceWeatherHub, ISpaceWeatherClient> hub) : IRealtimeNotifier
 {
-    public async Task NewAlertAsync(AlertDto alert, CancellationToken ct)
-    {
-        await hub.Clients.Group(HubGroups.AllTelemetry).OnNewAlert(alert);
-        if (alert.Level == "Critical")
-            await hub.Clients.Group(HubGroups.CriticalAlerts).OnNewAlert(alert);
-    }
+    public Task NewAlertAsync(AlertDto alert, CancellationToken ct) =>
+        alert.Level == RiskLevel.Critical.Name
+            ? hub.Clients.Groups(HubGroups.AllTelemetry, HubGroups.CriticalAlerts).OnNewAlert(alert)
+            : hub.Clients.Group(HubGroups.AllTelemetry).OnNewAlert(alert);
 
-    public Task AlertAcknowledgedAsync(AlertAcknowledgedIntegrationEvent ack, CancellationToken ct) =>
-        hub.Clients.Groups(HubGroups.AllTelemetry, HubGroups.CriticalAlerts).OnAlertAcknowledged(ack);
+    public Task AlertAcknowledgedAsync(AlertAcknowledgedIntegrationEvent acknowledged, CancellationToken ct) =>
+        hub.Clients.Groups(HubGroups.AllTelemetry, HubGroups.CriticalAlerts).OnAlertAcknowledged(acknowledged);
 
     public Task TelemetryUpdatedAsync(TelemetryUpdatedIntegrationEvent update, CancellationToken ct) =>
         hub.Clients.Group(HubGroups.AllTelemetry).OnTelemetryUpdated(update);
