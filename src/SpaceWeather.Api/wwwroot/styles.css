@@ -91,7 +91,8 @@ body {
 
 .threat-body { display: grid; grid-template-columns: minmax(220px, 1fr) 1.4fr; gap: 20px; align-items: center; }
 @media (max-width: 760px) { .threat-body { grid-template-columns: 1fr; } }
-.threat-level { font-size: clamp(38px, 5vw, 64px); font-weight: 700; letter-spacing: .08em; color: var(--sev, var(--cyan)); text-shadow: 0 0 24px var(--sev, var(--cyan)); line-height: 1; text-transform: uppercase; }
+.threat-readout { container-type: inline-size; min-width: 0; }
+.threat-level { font-size: clamp(26px, 15cqi, 64px); white-space: nowrap; font-weight: 700; letter-spacing: .08em; color: var(--sev, var(--cyan)); text-shadow: 0 0 24px var(--sev, var(--cyan)); line-height: 1; text-transform: uppercase; }
 .threat-bar { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 14px; }
 .threat-bar span { height: 10px; background: rgba(255,255,255,.06); transition: background .4s, box-shadow .4s; }
 .threat-bar span.on { background: var(--sev); box-shadow: 0 0 12px var(--sev); }
