@@ -11,5 +11,5 @@ appsettings.*.local.json
 dist/
 .env
 .env.*
-.neon/
+.neon
 node_modules/
