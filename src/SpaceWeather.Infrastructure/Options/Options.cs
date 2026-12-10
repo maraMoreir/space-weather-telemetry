@@ -59,7 +59,8 @@ public sealed class OutboxOptions
 {
     public const string Section = "Outbox";
 
-    public TimeSpan PollInterval { get; set; } = TimeSpan.FromSeconds(1);
+    /// <summary>Safety-net poll; new rows written by this instance are relayed immediately via <c>OutboxSignal</c>.</summary>
+    public TimeSpan PollInterval { get; set; } = TimeSpan.FromSeconds(30);
     public int BatchSize { get; set; } = 50;
     public int MaxAttempts { get; set; } = 10;
 }

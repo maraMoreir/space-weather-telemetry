@@ -36,6 +36,9 @@ public sealed class DashboardOidcOptions
     public string? Authority { get; set; }
     public string ClientId { get; set; } = "swt-dashboard";
     public string Scope { get; set; } = "openid profile";
+
+    /// <summary>API audience sent on the authorize request. Needed by Auth0 to issue a JWT access token (e.g. swt-api); leave empty for Keycloak.</summary>
+    public string? Audience { get; set; }
 }
 
 /// <summary>Bound from "Cors". Only listed origins may call the API/hub from a browser (e.g. the dashboard on a CDN).</summary>
@@ -58,7 +61,11 @@ public sealed class RoleClaimsTransformation : IClaimsTransformation
     {
         if (principal.Identity is not ClaimsIdentity { IsAuthenticated: true } identity) return Task.FromResult(principal);
 
-        var roles = identity.FindAll("roles").Concat(identity.FindAll("role")).Select(c => c.Value).ToList();
+        // "roles"/"role" plus namespaced custom claims such as "https://swt.app/roles" (Auth0 Actions require a URL namespace).
+        var roles = identity.Claims
+            .Where(c => c.Type is "roles" or "role" || c.Type.EndsWith("/roles", StringComparison.Ordinal))
+            .Select(c => c.Value)
+            .ToList();
         if (identity.FindFirst("realm_access") is { } realmAccess)
         {
             try
@@ -142,6 +149,7 @@ public static class SecurityExtensions
                     authority = o.Value.Dashboard.Authority,
                     clientId = o.Value.Dashboard.ClientId,
                     scope = o.Value.Dashboard.Scope,
+                    audience = o.Value.Dashboard.Audience,
                     requireAuthForRead = o.Value.RequireAuthForRead,
                 },
             }))

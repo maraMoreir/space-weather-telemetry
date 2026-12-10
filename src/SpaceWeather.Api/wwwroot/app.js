@@ -66,6 +66,7 @@ async function initAuth() {
     redirect_uri: here,
     post_logout_redirect_uri: here,
     response_type: "code",
+    ...(a.audience ? { extraQueryParams: { audience: a.audience } } : {}),
     userStore: new oidc.WebStorageStateStore({ store: sessionStorage }),
   });
   const qs = new URLSearchParams(location.search);

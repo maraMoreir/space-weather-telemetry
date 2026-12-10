@@ -1,0 +1,47 @@
+# Render Blueprint: the API (ingestion + rules + outbox + SignalR) as one Docker web service.
+# Secrets are marked sync:false, so Render asks for them in its dashboard; nothing secret lives in git.
+services:
+  - type: web
+    name: swt-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health/live
+    autoDeploy: true
+    envVars:
+      - key: ASPNETCORE_ENVIRONMENT
+        value: Production
+      - key: PORT
+        value: "8080"
+      # Neon, DIRECT (non-pooled) endpoint: advisory locks need a session.
+      # Host=ep-xxx.REGION.aws.neon.tech;Database=neondb;Username=...;Password=...;SSL Mode=Require;Connection Idle Lifetime=60
+      - key: ConnectionStrings__SpaceWeather
+        sync: false
+      # Personal key from https://api.nasa.gov (DEMO_KEY only allows ~45 requests/day).
+      - key: Nasa__ApiKey
+        sync: false
+      # Let Neon scale to zero between cycles (free plan = 100 CU-hours/month):
+      # outbox relays on SaveChanges and only polls every 15 min; DONKI every hour.
+      - key: Outbox__PollInterval
+        value: "00:15:00"
+      - key: Ingestion__Donki__Interval
+        value: "01:00:00"
+      # One instance on the free plan: in-process bus is enough (no RabbitMQ to host).
+      - key: Messaging__Transport
+        value: InProcess
+      # Auth0: https://YOUR-TENANT.REGION.auth0.com/ (with the trailing slash)
+      - key: Authentication__Schemes__Bearer__Authority
+        sync: false
+      - key: Authentication__Schemes__Bearer__ValidAudiences__0
+        value: swt-api
+      - key: Security__Dashboard__Authority
+        sync: false
+      - key: Security__Dashboard__ClientId
+        sync: false
+      - key: Security__Dashboard__Audience
+        value: swt-api
+      - key: Security__Dashboard__Scope
+        value: openid profile email
+      # The Vercel URL of the dashboard, e.g. https://space-weather-telemetry.vercel.app
+      - key: Cors__AllowedOrigins__0
+        sync: false

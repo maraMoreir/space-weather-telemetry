@@ -97,7 +97,13 @@ public static class SpaceWeatherEndpoints
     {
         var alert = await db.Alerts.FirstOrDefaultAsync(a => a.Id == id, ct);
         if (alert is null) return TypedResults.NotFound();
-        alert.Acknowledge(user.Identity?.Name ?? "operator"); // who acknowledged comes from the authenticated key, not the body
+        // Who acknowledged comes from the validated token, never from the request body.
+        alert.Acknowledge(user.Identity?.Name
+            ?? user.FindFirst("name")?.Value
+            ?? user.Claims.FirstOrDefault(c => c.Type.EndsWith("/name", StringComparison.Ordinal))?.Value // Auth0 namespaced claim
+            ?? user.FindFirst("email")?.Value
+            ?? user.FindFirst("sub")?.Value
+            ?? "operator");
         await db.SaveChangesAsync(ct); // AlertAcknowledged → outbox → SignalR
         return TypedResults.Ok(alert.ToDto());
     }

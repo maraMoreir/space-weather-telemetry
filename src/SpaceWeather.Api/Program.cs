@@ -18,7 +18,7 @@ builder.Services.AddSignalR();
 builder.Services.AddSpaceWeatherSecurity(builder.Configuration, builder.Environment);
 builder.Services.AddProblemDetails();
 builder.Services.AddOpenApi();
-builder.Services.AddHealthChecks().AddDbContextCheck<SpaceWeatherDbContext>("database");
+builder.Services.AddHealthChecks().AddDbContextCheck<SpaceWeatherDbContext>("database", tags: ["ready"]);
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter()));
 
 // OpenTelemetry. ASP.NET Core 11 and HttpClient emit traces/metrics natively, so no instrumentation packages are needed:
@@ -73,7 +73,9 @@ if (app.Environment.IsDevelopment()) app.MapOpenApi();
 app.MapClientConfig();
 app.MapSpaceWeatherApi();
 app.MapHub<SpaceWeatherHub>(SpaceWeatherHub.Path).RequireAuthorization(Policies.Read);
-app.MapHealthChecks("/health").ShortCircuit();
+app.MapHealthChecks("/health").ShortCircuit(); // includes the database check
+// Liveness without touching the database: for uptime pings, so a serverless Postgres can still scale to zero.
+app.MapHealthChecks("/health/live", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions { Predicate = _ => false }).ShortCircuit();
 
 app.Run();
 

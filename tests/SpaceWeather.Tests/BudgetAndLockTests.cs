@@ -97,3 +97,26 @@ public class LockTests
         Assert.NotNull(await locks.TryAcquireAsync("x", CancellationToken.None));
     }
 }
+
+public class OutboxSignalTests
+{
+    [Fact]
+    public async Task Notify_wakes_the_dispatcher_before_the_poll_interval()
+    {
+        var signal = new SpaceWeather.Infrastructure.Messaging.OutboxSignal();
+        signal.Notify();
+        signal.Notify(); // coalesced
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        await signal.WaitAsync(TimeSpan.FromSeconds(30), CancellationToken.None);
+        Assert.True(started.Elapsed < TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task Without_notify_it_returns_after_the_poll_interval()
+    {
+        var signal = new SpaceWeather.Infrastructure.Messaging.OutboxSignal();
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        await signal.WaitAsync(TimeSpan.FromMilliseconds(150), CancellationToken.None);
+        Assert.True(started.Elapsed >= TimeSpan.FromMilliseconds(100));
+    }
+}

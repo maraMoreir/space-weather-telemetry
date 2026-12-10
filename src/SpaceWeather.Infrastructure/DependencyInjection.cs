@@ -68,6 +68,7 @@ public static class DependencyInjection
             services.AddHostedService<InProcessConsumer>();
         }
 
+        services.AddSingleton<OutboxSignal>();
         services.AddHostedService<OutboxDispatcher>();
         services.AddHostedService<DonkiIngestionWorker>();
         services.AddHostedService<NeoWsIngestionWorker>();

@@ -121,7 +121,7 @@ dotnet test   # testes usam SQLite em memória, não precisam de Docker
 | `SpaceWeather.Application` | DTOs, eventos de integração (union C# 15 `SpaceWeatherIntegrationEvent`), portas (`IDonkiClient`, `INeoWsClient`, `IIntegrationEventBus`, `IRealtimeNotifier`), `AlertPolicy` |
 | `SpaceWeather.Infrastructure` | Clientes NASA + anti-corrupção + orçamento de cota, EF Core/PostgreSQL + migrations, ingestão idempotente, outbox, InProcess/RabbitMQ, lock distribuído, workers, métricas |
 | `SpaceWeather.Api` | Minimal APIs, `SpaceWeatherHub`, autenticação JWT/OIDC e CORS, OpenTelemetry, painel em `wwwroot` (login OIDC + PKCE) |
-| `tests/SpaceWeather.Tests` | 70 testes (VOs, regras, eventos, normalização/hash, janelas, mapeamento NASA, orçamento de cota, locks, ingestão idempotente, autenticação/autorização e CORS da API) |
+| `tests/SpaceWeather.Tests` | 74 testes (VOs, regras, eventos, normalização/hash, janelas, mapeamento NASA, orçamento de cota, locks, ingestão idempotente, autenticação/autorização e CORS da API) |
 
 ## Ingestão
 
@@ -154,7 +154,7 @@ O `SaveChangesAsync` do `DbContext` despacha esses eventos, cria os alertas (`Al
 | GET | `/api/v1/alerts` | `level` (mínimo), `acknowledged`, `category`, `from`, `to`, `page`, `pageSize` |
 | POST | `/api/v1/alerts/{id}/acknowledge` | exige JWT com papel `operator` (`Authorization: Bearer`); quem reconheceu vem do token (`preferred_username`) |
 | GET | `/api/v1/client-config` | público: authority/client id OIDC que o painel usa para o login |
-| GET | `/health`, `/openapi/v1.json` (Development) | |
+| GET | `/health` (inclui o banco), `/health/live` (sem banco, para pings), `/openapi/v1.json` (Development) | |
 
 ## Tempo real
 
@@ -189,7 +189,10 @@ OpenTelemetry (traces + métricas), exporta via OTLP quando `OTEL_EXPORTER_OTLP_
 
 - Configuração em `Authentication:Schemes:Bearer` (`Authority`, `ValidAudiences`, `ValidIssuers`, `MetadataAddress`), lida pelo próprio ASP.NET Core.
 - **Papéis**: `viewer` (ver) e `operator` (ver + ACK). O `RoleClaimsTransformation` entende os formatos mais comuns: `roles`
-  (mapper do Keycloak, app roles do Entra ID), `role` (`dotnet user-jwts`) e `realm_access.roles` (padrão do Keycloak).
+  (mapper do Keycloak, app roles do Entra ID), `role` (`dotnet user-jwts`), `realm_access.roles` (padrão do Keycloak) e claims
+  com namespace terminadas em `/roles` (Auth0, via Action).
+- **Audiência no login**: `Security:Dashboard:Audience` (ex.: `swt-api`) é enviada no pedido de login; o Auth0 precisa dela para
+  emitir um access token JWT para a API. No Keycloak fica vazia.
 - **Políticas**: `operate` (ACK) sempre exige `operator`. `read` (GETs e hub) é pública por padrão; com `Security:RequireAuthForRead=true`
   passa a exigir `viewer` ou `operator`, e o painel redireciona para o login.
 - **SignalR**: navegadores não conseguem enviar headers em WebSocket, então o token vai em `access_token`. A API só aceita esse
@@ -199,12 +202,98 @@ OpenTelemetry (traces + métricas), exporta via OTLP quando `OTEL_EXPORTER_OTLP_
 
 **CORS.** Por padrão a API só atende o próprio domínio. Para hospedar o painel numa CDN ou em outro domínio:
 
-1. Copie `src/SpaceWeather.Api/wwwroot` para a CDN e preencha `<meta name="swt-api-base" content="https://api.seudominio.com">` no `index.html`.
+1. Copie `src/SpaceWeather.Api/wwwroot` para a CDN e preencha `<meta name="swt-api-base" content="https://api.seudominio.com">` no `index.html`
+   (o `deploy/vercel/build.mjs` faz isso a partir da variável `SWT_API_BASE`).
 2. Na API, libere a origem do painel: `Cors__AllowedOrigins__0=https://painel.seudominio.com` (lista explícita, sem `*`).
 3. No provedor de identidade, cadastre `https://painel.seudominio.com/*` como redirect URI e web origin do cliente `swt-dashboard`.
 
 A política aceita só `GET`/`POST` e os headers `Authorization`, `Content-Type`, `X-Requested-With`, `X-SignalR-User-Agent`, sem
 credenciais/cookies (a autenticação é por token), com cache de preflight de 10 min.
+
+## Deploy grátis na nuvem
+
+Arquitetura usada (todos com plano gratuito, sem cartão na maioria):
+
+| Peça | Serviço | Por quê |
+|---|---|---|
+| API (ingestão, regras, outbox, SignalR) | **Render**, web service Docker (`render.yaml`) | roda o `Dockerfile` do repositório, com HTTPS e WebSocket |
+| Banco | **Neon**, PostgreSQL serverless | Postgres de verdade (advisory lock e `SKIP LOCKED` funcionam) |
+| Login | **Auth0**, OIDC | emite os JWT que a API valida, com papéis `operator`/`viewer` |
+| Painel | **Vercel**, site estático (`vercel.json`) | CDN global; o painel fala com a API por CORS |
+| Manter acordado | **UptimeRobot** | o Render grátis dorme após 15 min sem acesso |
+
+Nenhum segredo vai para o git: o `render.yaml` marca as variáveis sensíveis com `sync: false` e o Render pede os valores no painel dele.
+
+### 1. Banco (Neon)
+
+1. Crie um projeto em [neon.com](https://neon.com) (região perto do Render, por exemplo AWS us-east-1 com Render em Virginia/Ohio).
+2. Em **Connect**, desligue *Connection pooling* (a ingestão usa advisory lock, que precisa de uma sessão direta) e copie os dados.
+3. Monte a connection string no formato do Npgsql (o formato `postgresql://` não serve aqui):
+   `Host=ep-xxxx.us-east-1.aws.neon.tech;Database=neondb;Username=neondb_owner;Password=...;SSL Mode=Require;Connection Idle Lifetime=60`
+
+As migrations rodam sozinhas no primeiro start da API.
+
+### 2. Login (Auth0)
+
+1. Crie um tenant em [auth0.com](https://auth0.com). O domínio fica algo como `seu-tenant.us.auth0.com`.
+2. **Applications → APIs → Create API**: nome `Space Weather API`, *Identifier* `swt-api`, algoritmo RS256.
+   Em *Settings*, ligue **Enable RBAC** e **Add Permissions in the Access Token**.
+3. **Applications → Create Application → Single Page Application**, nome `SWT Dashboard`. Em *Settings*:
+   - *Allowed Callback URLs*, *Allowed Logout URLs* e *Allowed Web Origins*: a URL do painel na Vercel (ex.: `https://space-weather-telemetry.vercel.app/`).
+   - Anote o **Client ID** (é público; SPA não tem segredo).
+4. **User Management → Roles**: crie `operator` e `viewer` e atribua aos usuários.
+5. **Actions → Library → Create Action** (trigger *Login / Post Login*), cole o código abaixo, clique em *Deploy* e arraste a Action para o fluxo de Login:
+
+   ```js
+   exports.onExecutePostLogin = async (event, api) => {
+     const ns = "https://swt.app";
+     const roles = event.authorization?.roles ?? [];
+     api.accessToken.setCustomClaim(`${ns}/roles`, roles);
+     api.idToken.setCustomClaim(`${ns}/roles`, roles);
+     api.accessToken.setCustomClaim(`${ns}/name`, event.user.email ?? event.user.name);
+   };
+   ```
+
+   A API entende qualquer claim terminada em `/roles` como papéis, e uma terminada em `/name` como o nome de quem deu o ACK.
+
+### 3. API (Render)
+
+1. Em [render.com](https://render.com), **New → Blueprint** e escolha este repositório. O Render lê o `render.yaml` e cria o serviço `swt-api`.
+2. Preencha as variáveis pedidas:
+
+   | Variável | Valor |
+   |---|---|
+   | `ConnectionStrings__SpaceWeather` | a connection string do Neon (passo 1) |
+   | `Nasa__ApiKey` | sua chave pessoal de [api.nasa.gov](https://api.nasa.gov) (a DEMO_KEY esgota em poucas horas) |
+   | `Authentication__Schemes__Bearer__Authority` | `https://seu-tenant.us.auth0.com/` (com a barra final) |
+   | `Security__Dashboard__Authority` | o mesmo valor acima |
+   | `Security__Dashboard__ClientId` | o Client ID da SPA do Auth0 |
+   | `Cors__AllowedOrigins__0` | a URL do painel na Vercel, sem barra final |
+
+3. Depois do deploy, confira `https://swt-api.onrender.com/health` (banco incluído) e `/api/v1/telemetry/overview`.
+
+### 4. Painel (Vercel)
+
+1. Em [vercel.com](https://vercel.com), **Add New → Project** e importe este repositório. O `vercel.json` já define build e pasta de saída.
+2. Em *Environment Variables*, crie `SWT_API_BASE=https://swt-api.onrender.com` (a URL do Render).
+3. Faça o deploy. O script `deploy/vercel/build.mjs` copia `src/SpaceWeather.Api/wwwroot` para `dist/` e grava essa URL na meta `swt-api-base`.
+
+Se a URL da Vercel mudar, atualize `Cors__AllowedOrigins__0` no Render e as URLs da SPA no Auth0.
+
+### 5. Manter a API acordada (UptimeRobot)
+
+Crie um monitor HTTP em [uptimerobot.com](https://uptimerobot.com) para `https://swt-api.onrender.com/health/live` a cada 5 minutos.
+Esse endpoint não toca no banco, então o Neon continua podendo "dormir" entre os ciclos de ingestão.
+
+### Limites do plano grátis e como o projeto se adapta
+
+- **Render**: 750 h/mês por conta, o bastante para um serviço 24 h. Sem o ping, a API dorme e para de ingerir; o primeiro acesso depois disso leva uns 50 s.
+  Só uma instância, por isso `Messaging__Transport=InProcess` (RabbitMQ não é necessário).
+- **Neon**: 100 CU-hora/mês e 1 GB por projeto; o banco dorme após 5 min sem uso. Para caber nisso, em produção:
+  o outbox publica na hora em que algo é salvo (sinal em memória) e só consulta o banco a cada 15 min por segurança
+  (`Outbox__PollInterval`), a DONKI roda a cada 1 h e o `/health/live` não abre conexão. Na prática o banco fica acordado poucos minutos por hora.
+- **Auth0**: grátis até 25 mil usuários ativos por mês.
+- **NASA**: chave pessoal permite 1.000 requisições/hora; o orçamento de cota do projeto continua ativo.
 
 ## Execução em várias instâncias
 
@@ -222,7 +311,7 @@ credenciais/cookies (a autenticação é por token), com cache de preflight de 1
 - **Argumentos em collection expressions** (`[with(StringComparer.Ordinal), ...]`, `[with(capacity: n)]`).
 - ASP.NET Core 11: OpenAPI 3.2, tracing nativo, `ShortCircuit()` no `/health`. Runtime Async ativo por padrão no `net11.0`.
 
-## Próximos passos sugeridos
+## Melhorias futuras (opcionais)
 
-- Em produção, servir API, painel e provedor de identidade com HTTPS (o `RequireHttpsMetadata` só é desligado em Development).
-- Renovação silenciosa do token no painel (refresh token) para sessões longas de operação.
+- Renovação silenciosa do token no painel (refresh token com rotação) para sessões longas de operação.
+- Plano pago no Render/Neon para rodar várias instâncias com RabbitMQ e sem o banco dormir.

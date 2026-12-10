@@ -50,6 +50,9 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
             services.RemoveAll<Microsoft.EntityFrameworkCore.Infrastructure.IDbContextOptionsConfiguration<SpaceWeatherDbContext>>();
             services.RemoveAll<SpaceWeatherDbContext>();
             services.AddDbContext<SpaceWeatherDbContext>(o => o.UseSqlite(_connection));
+            // These tests cover HTTP security only; the outbox relay would share the single in-memory SQLite connection.
+            var relay = services.Single(d => d.ImplementationType == typeof(SpaceWeather.Infrastructure.Messaging.OutboxDispatcher));
+            services.Remove(relay);
 
             services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, o =>
             {
@@ -70,9 +73,10 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         return host;
     }
 
-    public static string Token(string user, string[]? roles = null, string? realmAccessRoles = null, string audience = Audience, SecurityKey? key = null)
+    public static string Token(string user, string[]? roles = null, string? realmAccessRoles = null, string audience = Audience, SecurityKey? key = null,
+        Dictionary<string, object>? extraClaims = null)
     {
-        var claims = new Dictionary<string, object> { ["preferred_username"] = user, ["sub"] = Guid.NewGuid().ToString() };
+        var claims = extraClaims ?? new Dictionary<string, object> { ["preferred_username"] = user, ["sub"] = Guid.NewGuid().ToString() };
         if (roles is not null) claims["roles"] = roles;
         if (realmAccessRoles is not null) claims["realm_access"] = new Dictionary<string, object> { ["roles"] = new[] { realmAccessRoles } };
         return new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
@@ -113,6 +117,13 @@ public sealed class ApiSecurityTests : IClassFixture<ApiFactory>
         var client = _factory.CreateClient();
         if (token is not null) client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         return client;
+    }
+
+    [Fact]
+    public async Task Liveness_endpoint_does_not_need_the_database()
+    {
+        var response = await Client().GetAsync("/health/live");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 
     [Fact]
@@ -161,6 +172,21 @@ public sealed class ApiSecurityTests : IClassFixture<ApiFactory>
         var id = await _factory.SeedAlertAsync();
         var response = await Client(ApiFactory.Token("kc-user", realmAccessRoles: "operator")).PostAsync($"/api/v1/alerts/{id}/acknowledge", null);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Auth0_namespaced_roles_and_name_are_understood()
+    {
+        var id = await _factory.SeedAlertAsync();
+        var token = ApiFactory.Token("ignored", extraClaims: new()
+        {
+            ["sub"] = "auth0|abc123",
+            ["https://swt.app/roles"] = new[] { "operator" },
+            ["https://swt.app/name"] = "silmara@example.com",
+        });
+        var response = await Client(token).PostAsync($"/api/v1/alerts/{id}/acknowledge", null);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("\"acknowledgedBy\":\"silmara@example.com\"", await response.Content.ReadAsStringAsync());
     }
 
     [Fact]

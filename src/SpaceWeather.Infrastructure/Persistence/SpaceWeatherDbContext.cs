@@ -10,10 +10,11 @@ using SpaceWeather.Domain.NearEarthObjects;
 using SpaceWeather.Domain.Risk;
 using SpaceWeather.Domain.SolarEvents;
 using SpaceWeather.Domain.ValueObjects;
+using SpaceWeather.Infrastructure.Messaging;
 
 namespace SpaceWeather.Infrastructure.Persistence;
 
-public sealed class SpaceWeatherDbContext(DbContextOptions<SpaceWeatherDbContext> options) : DbContext(options)
+public sealed class SpaceWeatherDbContext(DbContextOptions<SpaceWeatherDbContext> options, OutboxSignal? outboxSignal = null) : DbContext(options)
 {
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -50,7 +51,11 @@ public sealed class SpaceWeatherDbContext(DbContextOptions<SpaceWeatherDbContext
     public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
         DispatchDomainEvents();
-        return await base.SaveChangesAsync(cancellationToken);
+        var hasOutboxWork = ChangeTracker.Entries<OutboxMessage>().Any(e => e.State == EntityState.Added);
+        var written = await base.SaveChangesAsync(cancellationToken);
+        // Inside an explicit transaction the rows are not visible yet; the dispatcher's poll picks them up after commit.
+        if (hasOutboxWork && Database.CurrentTransaction is null) outboxSignal?.Notify();
+        return written;
     }
 
     public override int SaveChanges() => throw new NotSupportedException("Use SaveChangesAsync.");

@@ -16,6 +16,7 @@ namespace SpaceWeather.Infrastructure.Messaging;
 public sealed class OutboxDispatcher(
     IServiceScopeFactory scopes,
     IIntegrationEventBus bus,
+    OutboxSignal signal,
     SpaceWeatherTelemetry telemetry,
     IOptions<OutboxOptions> options,
     ILogger<OutboxDispatcher> logger) : BackgroundService
@@ -24,8 +25,7 @@ public sealed class OutboxDispatcher(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        using var timer = new PeriodicTimer(_opt.PollInterval);
-        do
+        while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
@@ -35,7 +35,10 @@ public sealed class OutboxDispatcher(
             {
                 logger.LogError(ex, "Outbox dispatch cycle failed");
             }
-        } while (await timer.WaitForNextTickAsync(stoppingToken));
+
+            // Wake up as soon as new rows are saved, or after PollInterval as a safety net.
+            await signal.WaitAsync(_opt.PollInterval, stoppingToken);
+        }
     }
 
     internal async Task<int> DispatchBatchAsync(CancellationToken ct)
