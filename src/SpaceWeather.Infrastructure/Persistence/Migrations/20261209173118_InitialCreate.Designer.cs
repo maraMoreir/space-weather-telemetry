@@ -15,7 +15,6 @@ namespace SpaceWeather.Infrastructure.Persistence.Migrations;
 [Migration("20261209173118_InitialCreate")]
 partial class _20261209173118_InitialCreate
 {
-    /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
     {
 #pragma warning disable 612, 618

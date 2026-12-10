@@ -1,6 +1,5 @@
 namespace SpaceWeather.Application.Contracts;
 
-/// <summary>Messages persisted in the outbox and published to the bus (in-process or RabbitMQ).</summary>
 public abstract record IntegrationEvent
 {
     public Guid Id { get; init; } = Guid.CreateVersion7();
@@ -11,7 +10,6 @@ public sealed record AlertRaisedIntegrationEvent(AlertDto Alert) : IntegrationEv
 
 public sealed record AlertAcknowledgedIntegrationEvent(Guid AlertId, string AcknowledgedBy, DateTime AcknowledgedAtUtc) : IntegrationEvent;
 
-/// <summary>Only the deltas of an ingestion cycle: what was created/changed and the resulting composite condition.</summary>
 public sealed record TelemetryUpdatedIntegrationEvent(
     string Source,
     ConditionDto Condition,
@@ -21,7 +19,6 @@ public sealed record TelemetryUpdatedIntegrationEvent(
     int Revised,
     IReadOnlyList<CheckpointDto> Checkpoints) : IntegrationEvent;
 
-/// <summary>Closed set of integration events (C# 15 union): routing is exhaustive at compile time.</summary>
 public union SpaceWeatherIntegrationEvent(
     AlertRaisedIntegrationEvent,
     AlertAcknowledgedIntegrationEvent,

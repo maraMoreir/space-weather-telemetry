@@ -14,7 +14,6 @@ using SpaceWeather.Infrastructure.Persistence;
 
 namespace SpaceWeather.Infrastructure.Ingestion;
 
-/// <summary>One NeoWs cycle: feed (≤7 days) → idempotent upsert → assess → lookup enrichment for risky objects → outbox.</summary>
 public sealed class NeoWsIngestionService(
     SpaceWeatherDbContext db,
     INeoWsClient neoWs,
@@ -87,7 +86,7 @@ public sealed class NeoWsIngestionService(
                 var condition = await db.Conditions.FindAsync([SpaceWeatherCondition.GlobalId], ct);
                 db.Enqueue(new TelemetryUpdatedIntegrationEvent(
                     "NeoWs",
-                    condition?.ToDto() ?? new ConditionDto(RiskLevel.Low.Name, ["Awaiting first DONKI cycle"], DateTime.UtcNow),
+                    condition?.ToDto() ?? new ConditionDto(RiskLevel.Low.Name, ["Aguardando o primeiro ciclo do DONKI"], DateTime.UtcNow),
                     [],
                     [.. changed.OrderBy(n => n.Approach.MissDistanceKm).Take(100).Select(n => n.ToDto())],
                     stats.CreatedCount, stats.RevisedCount, db.CheckpointSnapshot()));
@@ -115,7 +114,6 @@ public sealed class NeoWsIngestionService(
         logger.LogInformation("NeoWs cycle done: {Created} new, {Revised} revised, {Unchanged} unchanged", stats.CreatedCount, stats.RevisedCount, stats.UnchangedCount);
     }
 
-    /// <summary>Uses the lookup endpoint (rate-limit aware: capped per run) to add orbit class for risky objects.</summary>
     private async Task EnrichAsync(List<NearEarthObject> changed, CancellationToken ct)
     {
         var candidates = changed
@@ -131,7 +129,7 @@ public sealed class NeoWsIngestionService(
             }
             catch (NasaBudgetExceededException)
             {
-                break; // keep the remaining budget for the feed
+                break;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

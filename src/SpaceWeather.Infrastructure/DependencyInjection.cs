@@ -41,7 +41,6 @@ public static class DependencyInjection
             o.UseNpgsql(connectionString));
         services.AddSingleton<IDistributedLock, PostgresAdvisoryLock>();
 
-        // NASA HTTP: api key (outer) → resilience (total timeout, retry w/ jitter, circuit breaker, attempt timeout) → 429 observer (per attempt).
         services.AddSingleton<NasaRequestBudget>();
         services.AddTransient<NasaApiKeyHandler>();
         services.AddTransient<RateLimitObserverHandler>();
@@ -81,7 +80,7 @@ public static class DependencyInjection
             {
                 var opt = sp.GetRequiredService<IOptions<NasaOptions>>().Value;
                 http.BaseAddress = opt.BaseUrl;
-                http.Timeout = Timeout.InfiniteTimeSpan; // timeouts are owned by the resilience pipeline
+                http.Timeout = Timeout.InfiniteTimeSpan;
                 http.DefaultRequestHeaders.UserAgent.ParseAdd("SpaceWeatherTelemetry/1.0");
             })
             .AddHttpMessageHandler<NasaApiKeyHandler>();
@@ -92,7 +91,6 @@ public static class DependencyInjection
                     .AddTimeout(TimeSpan.FromSeconds(opt.TotalTimeoutSeconds))
                     .AddRetry(new HttpRetryStrategyOptions
                     {
-                        // Handles 408, 429, 5xx, HttpRequestException and attempt timeouts; honours Retry-After.
                         MaxRetryAttempts = opt.MaxRetryAttempts,
                         BackoffType = DelayBackoffType.Exponential,
                         UseJitter = true,

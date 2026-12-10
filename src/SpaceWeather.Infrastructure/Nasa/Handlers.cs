@@ -6,7 +6,6 @@ using SpaceWeather.Infrastructure.Options;
 
 namespace SpaceWeather.Infrastructure.Nasa;
 
-/// <summary>Appends api_key from configuration to every request (keeps the secret out of call sites).</summary>
 public sealed class NasaApiKeyHandler(IOptionsMonitor<NasaOptions> options) : DelegatingHandler
 {
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -22,10 +21,6 @@ public sealed class NasaApiKeyHandler(IOptionsMonitor<NasaOptions> options) : De
     }
 }
 
-/// <summary>
-/// Runs per attempt (inside the resilience pipeline, so retries are counted too): enforces the local request budget,
-/// counts 429s and tracks the remaining quota reported by api.nasa.gov.
-/// </summary>
 public sealed class RateLimitObserverHandler(SpaceWeatherTelemetry telemetry, NasaRequestBudget budget, ILogger<RateLimitObserverHandler> logger) : DelegatingHandler
 {
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

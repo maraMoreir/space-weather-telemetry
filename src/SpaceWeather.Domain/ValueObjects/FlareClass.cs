@@ -2,7 +2,6 @@ using System.Globalization;
 
 namespace SpaceWeather.Domain.ValueObjects;
 
-/// <summary>GOES X-ray flare classification (A, B, C, M, X) with magnitude, e.g. "X8.7".</summary>
 public readonly record struct FlareClass
 {
     private const string Letters = "ABCMX";
@@ -16,13 +15,11 @@ public readonly record struct FlareClass
     public char Letter { get; }
     public double Magnitude { get; }
 
-    /// <summary>Peak X-ray flux in W/m² (A = 1e-8 ... X = 1e-4).</summary>
     public double PeakFluxWm2 => Magnitude * Math.Pow(10, -8 + Letters.IndexOf(Letter));
 
     public bool IsX => Letter == 'X';
     public bool IsM => Letter == 'M';
 
-    /// <summary>X-class or a strong M (≥ M5), i.e. R2+/R3 radio blackout territory.</summary>
     public bool IsStrong => IsX || (IsM && Magnitude >= 5.0);
 
     public static FlareClass Parse(string value) =>

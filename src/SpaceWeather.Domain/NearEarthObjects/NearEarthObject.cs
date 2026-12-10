@@ -16,7 +16,6 @@ public sealed record NearEarthObjectData(
     bool IsSentryObject,
     OrbitalApproach Approach);
 
-/// <summary>Aggregate for a NEO and its next close approach to Earth (NeoWs).</summary>
 public sealed class NearEarthObject : AggregateRoot
 {
     private NearEarthObject() { }
@@ -61,7 +60,6 @@ public sealed class NearEarthObject : AggregateRoot
         LastUpdatedAtUtc = DateTime.UtcNow;
     }
 
-    /// <summary>Enrichment from the NeoWs lookup endpoint.</summary>
     public void EnrichOrbit(string? orbitClass)
     {
         OrbitClass = orbitClass;

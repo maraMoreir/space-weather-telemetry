@@ -8,7 +8,6 @@ using SpaceWeather.Domain.ValueObjects;
 
 namespace SpaceWeather.Infrastructure.Nasa;
 
-/// <summary>DONKI (Space Weather Database Of Notifications, Knowledge, Information) client + anti-corruption mapping.</summary>
 public sealed class DonkiClient(HttpClient http, ILogger<DonkiClient> logger) : IDonkiClient
 {
     public Task<IReadOnlyList<NasaRecord<SolarFlareData>>> GetFlaresAsync(DateOnly start, DateOnly end, CancellationToken ct) =>
@@ -27,7 +26,6 @@ public sealed class DonkiClient(HttpClient http, ILogger<DonkiClient> logger) : 
         using var response = await http.GetAsync(url, ct);
         response.EnsureSuccessStatusCode();
 
-        // DONKI returns an empty body (not "[]") when there is nothing in the window.
         var body = await response.Content.ReadAsStringAsync(ct);
         if (string.IsNullOrWhiteSpace(body)) return [];
 

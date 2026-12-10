@@ -13,7 +13,6 @@ using SpaceWeather.Infrastructure.Persistence;
 
 namespace SpaceWeather.Infrastructure.Ingestion;
 
-/// <summary>One DONKI ingestion cycle: FLR, CME, GST → upsert (idempotent) → assess → composite → outbox, single commit.</summary>
 public sealed class DonkiIngestionService(
     SpaceWeatherDbContext db,
     IDonkiClient donki,
@@ -38,7 +37,6 @@ public sealed class DonkiIngestionService(
         await IngestKindAsync(SolarEventKind.GST, (s, e) => donki.GetStormsAsync(s, e, ct),
             r => GeomagneticStorm.Create(r.Data, r.PayloadHash), (ev, r) => ((GeomagneticStorm)ev).Revise(r.Data, r.PayloadHash), changed, stats, ct);
 
-        // Composite rule evaluation over the recent window (persisted + newly tracked events).
         var now = clock.GetUtcNow().UtcDateTime;
         var since = now.AddHours(-engine.Policy.CompositeWindowHours);
         await db.SolarEvents.Where(e => e.StartTimeUtc >= since).LoadAsync(ct);
@@ -109,7 +107,7 @@ public sealed class DonkiIngestionService(
                 {
                     stats.Track(new Unchanged(record.ExternalId));
                     telemetry.IngestedRecords.Add(1, new("source", source), new("outcome", "unchanged"));
-                    continue; // idempotent: same external id + same normalized payload ⇒ nothing to do
+                    continue;
                 }
                 else
                 {

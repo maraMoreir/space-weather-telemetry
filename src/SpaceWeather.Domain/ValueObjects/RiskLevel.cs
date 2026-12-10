@@ -1,6 +1,5 @@
 namespace SpaceWeather.Domain.ValueObjects;
 
-/// <summary>Ordered severity scale used by every assessment in the domain.</summary>
 public readonly record struct RiskLevel : IComparable<RiskLevel>
 {
     public static readonly RiskLevel Low = new(0, nameof(Low));

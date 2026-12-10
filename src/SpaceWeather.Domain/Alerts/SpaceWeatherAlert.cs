@@ -59,7 +59,7 @@ public sealed class SpaceWeatherAlert : AggregateRoot
 
     public void Acknowledge(string by)
     {
-        if (IsAcknowledged) return; // idempotent
+        if (IsAcknowledged) return;
         AcknowledgedAtUtc = DateTime.UtcNow;
         AcknowledgedBy = string.IsNullOrWhiteSpace(by) ? "operator" : by.Trim();
         Raise(new SpaceWeatherAlertAcknowledged(Id, AcknowledgedBy));

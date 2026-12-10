@@ -4,7 +4,6 @@ public sealed record Created(string ExternalId);
 public sealed record Revised(string ExternalId, int Revision);
 public sealed record Unchanged(string ExternalId);
 
-/// <summary>Result of an idempotent upsert (C# 15 union).</summary>
 public union UpsertOutcome(Created, Revised, Unchanged);
 
 public sealed class IngestionStats

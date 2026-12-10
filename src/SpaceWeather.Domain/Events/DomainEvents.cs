@@ -4,7 +4,6 @@ using SpaceWeather.Domain.ValueObjects;
 
 namespace SpaceWeather.Domain.Events;
 
-/// <summary>A solar event (or the composite condition) reached Critical, either as a new event or by escalation.</summary>
 public sealed record CriticalSpaceWeatherDetected(
     string Source,
     string? ExternalId,
@@ -12,7 +11,6 @@ public sealed record CriticalSpaceWeatherDetected(
     IReadOnlyList<string> Factors,
     DateTime EventTimeUtc) : DomainEvent;
 
-/// <summary>A NEO approach crossed the hazard threshold (High or Critical).</summary>
 public sealed record HazardousApproachIdentified(
     Guid NearEarthObjectId,
     string ExternalId,
@@ -24,7 +22,6 @@ public sealed record HazardousApproachIdentified(
     DateTime ApproachTimeUtc,
     IReadOnlyList<string> Factors) : DomainEvent;
 
-/// <summary>Severity of a single solar event changed (any direction).</summary>
 public sealed record SolarEventRiskChanged(
     Guid SolarEventId,
     string ExternalId,
@@ -34,7 +31,6 @@ public sealed record SolarEventRiskChanged(
     IReadOnlyList<string> Factors,
     DateTime EventTimeUtc) : DomainEvent;
 
-/// <summary>The overall (composite) space weather condition changed.</summary>
 public sealed record SpaceWeatherConditionChanged(
     RiskLevel PreviousLevel,
     RiskLevel CurrentLevel,

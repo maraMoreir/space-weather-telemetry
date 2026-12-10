@@ -1,6 +1,3 @@
-"""Tiny offline stand-in for api.nasa.gov (DONKI + NeoWs) used for local/E2E testing.
-Run: python3 stub.py [port]   then set Nasa__BaseUrl=http://localhost:<port>/
-Every request bumps a 'generation'; from generation >= 4 the CME gets a revised analysis (tests dedup/revision)."""
 import json, sys, datetime as dt
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlparse, parse_qs

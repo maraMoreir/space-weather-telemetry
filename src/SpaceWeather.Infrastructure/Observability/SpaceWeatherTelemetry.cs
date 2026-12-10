@@ -3,7 +3,6 @@ using System.Diagnostics.Metrics;
 
 namespace SpaceWeather.Infrastructure.Observability;
 
-/// <summary>Custom OpenTelemetry instruments (meter + activity source).</summary>
 public sealed class SpaceWeatherTelemetry : IDisposable
 {
     public const string MeterName = "SpaceWeather.Telemetry";

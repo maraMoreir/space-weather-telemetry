@@ -18,30 +18,24 @@ public static class Policies
     public const string Operate = "operate";
 }
 
-/// <summary>Bound from "Security".</summary>
 public sealed class SecurityOptions
 {
     public const string Section = "Security";
 
-    /// <summary>When true, the REST API and the SignalR hub require an authenticated user with the viewer or operator role.</summary>
     public bool RequireAuthForRead { get; set; }
 
-    /// <summary>Public settings the browser dashboard needs to start the OIDC Authorization Code + PKCE flow.</summary>
     public DashboardOidcOptions Dashboard { get; set; } = new();
 }
 
 public sealed class DashboardOidcOptions
 {
-    /// <summary>OIDC issuer used by the dashboard (e.g. https://idp.example.com/realms/space-weather). Empty = no sign-in button.</summary>
     public string? Authority { get; set; }
     public string ClientId { get; set; } = "swt-dashboard";
     public string Scope { get; set; } = "openid profile";
 
-    /// <summary>API audience sent on the authorize request. Needed by Auth0 to issue a JWT access token (e.g. swt-api); leave empty for Keycloak.</summary>
     public string? Audience { get; set; }
 }
 
-/// <summary>Bound from "Cors". Only listed origins may call the API/hub from a browser (e.g. the dashboard on a CDN).</summary>
 public sealed class CorsSettings
 {
     public const string Section = "Cors";
@@ -51,17 +45,12 @@ public sealed class CorsSettings
     public int PreflightMaxAgeSeconds { get; set; } = 600;
 }
 
-/// <summary>
-/// Normalises role claims from common identity providers into <see cref="ClaimTypes.Role"/>:
-/// "roles" (Keycloak mapper, Entra ID app roles), "role" (dotnet user-jwts) and Keycloak's nested "realm_access.roles".
-/// </summary>
 public sealed class RoleClaimsTransformation : IClaimsTransformation
 {
     public Task<ClaimsPrincipal> TransformAsync(ClaimsPrincipal principal)
     {
         if (principal.Identity is not ClaimsIdentity { IsAuthenticated: true } identity) return Task.FromResult(principal);
 
-        // "roles"/"role" plus namespaced custom claims such as "https://swt.app/roles" (Auth0 Actions require a URL namespace).
         var roles = identity.Claims
             .Where(c => c.Type is "roles" or "role" || c.Type.EndsWith("/roles", StringComparison.Ordinal))
             .Select(c => c.Value)
@@ -76,7 +65,6 @@ public sealed class RoleClaimsTransformation : IClaimsTransformation
             }
             catch (JsonException)
             {
-                // ignore a malformed claim; the user simply gets no roles from it
             }
         }
 
@@ -93,20 +81,16 @@ public static class SecurityExtensions
         services.Configure<SecurityOptions>(config.GetSection(SecurityOptions.Section));
         var security = config.GetSection(SecurityOptions.Section).Get<SecurityOptions>() ?? new SecurityOptions();
 
-        // JWT Bearer. Authority, ValidAudiences, ValidIssuers and the development SigningKeys written by `dotnet user-jwts`
-        // are bound by ASP.NET Core from "Authentication:Schemes:Bearer": no secret lives in code.
         services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             .AddJwtBearer(o =>
             {
-                o.MapInboundClaims = false; // keep the IdP's claim names (sub, preferred_username, roles...)
+                o.MapInboundClaims = false;
                 o.TokenValidationParameters.NameClaimType = "preferred_username";
                 o.TokenValidationParameters.RoleClaimType = ClaimTypes.Role;
                 o.TokenValidationParameters.ClockSkew = TimeSpan.FromSeconds(30);
                 o.RequireHttpsMetadata = !env.IsDevelopment();
                 o.Events = new JwtBearerEvents
                 {
-                    // Browsers cannot set headers on WebSockets/SSE, so SignalR sends the token as access_token.
-                    // It is accepted only on the hub path, never on the REST API.
                     OnMessageReceived = ctx =>
                     {
                         var token = ctx.Request.Query["access_token"];
@@ -126,11 +110,10 @@ public static class SecurityExtensions
                 else p.RequireAssertion(_ => true);
             });
 
-        // CORS: explicit allow-list, no wildcard. Auth uses bearer tokens (not cookies), so credentials are not allowed.
         var cors = config.GetSection(CorsSettings.Section).Get<CorsSettings>() ?? new CorsSettings();
         services.AddCors(o => o.AddPolicy(CorsSettings.PolicyName, p =>
         {
-            if (cors.AllowedOrigins.Length == 0) return; // same-origin only
+            if (cors.AllowedOrigins.Length == 0) return;
             p.WithOrigins(cors.AllowedOrigins)
              .WithMethods("GET", "POST")
              .WithHeaders("Authorization", "Content-Type", "X-Requested-With", "X-SignalR-User-Agent")
@@ -141,7 +124,6 @@ public static class SecurityExtensions
 
     public static IEndpointRouteBuilder MapClientConfig(this IEndpointRouteBuilder app)
     {
-        // Public, non-secret bootstrap data for the dashboard (works when the dashboard is hosted on another origin too).
         app.MapGet("/api/v1/client-config", (IOptions<SecurityOptions> o) => TypedResults.Ok(new
             {
                 auth = new

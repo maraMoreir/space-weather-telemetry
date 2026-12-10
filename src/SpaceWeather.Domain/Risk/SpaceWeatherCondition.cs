@@ -4,7 +4,6 @@ using SpaceWeather.Domain.ValueObjects;
 
 namespace SpaceWeather.Domain.Risk;
 
-/// <summary>Singleton aggregate holding the current composite space-weather risk.</summary>
 public sealed class SpaceWeatherCondition : AggregateRoot
 {
     public static readonly Guid GlobalId = Guid.Parse("00000000-0000-0000-0000-00000000c0de");

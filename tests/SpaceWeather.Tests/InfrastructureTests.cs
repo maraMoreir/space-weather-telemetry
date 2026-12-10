@@ -150,7 +150,7 @@ public sealed class DonkiIngestionTests : IAsyncLifetime
     {
         _donki.CmeSpeed = 1200;
         await RunCycleAsync();
-        await RunCycleAsync(); // identical payloads ⇒ no new rows, no duplicate alerts
+        await RunCycleAsync();
 
         await using (var db = NewDb())
         {
@@ -160,10 +160,10 @@ public sealed class DonkiIngestionTests : IAsyncLifetime
             Assert.True(alertsAfterTwoRuns > 0);
             Assert.Equal(alertsAfterTwoRuns, await db.OutboxMessages.CountAsync(m => m.Type == "AlertRaisedIntegrationEvent"));
             var condition = await db.Conditions.SingleAsync();
-            Assert.Equal(RiskLevel.Critical, condition.Level); // X flare + Earth CME + Kp 7.67
+            Assert.Equal(RiskLevel.Critical, condition.Level);
         }
 
-        _donki.CmeSpeed = 2300; // DONKI revises the analysis
+        _donki.CmeSpeed = 2300;
         await RunCycleAsync();
 
         await using (var db = NewDb())
@@ -172,7 +172,7 @@ public sealed class DonkiIngestionTests : IAsyncLifetime
             Assert.Equal(2, cme.Revision);
             Assert.Equal(RiskLevel.Critical, cme.Risk);
             Assert.Equal(4, await db.RawSnapshots.CountAsync());
-            Assert.Contains(await db.Alerts.Select(a => a.Title).ToListAsync(), t => t.StartsWith("CRITICAL CME"));
+            Assert.Contains(await db.Alerts.Select(a => a.Title).ToListAsync(), t => t.StartsWith("CRÍTICO: evento CME"));
             Assert.All(await db.Checkpoints.ToListAsync(), c => Assert.Equal(0, c.ConsecutiveFailures));
         }
     }

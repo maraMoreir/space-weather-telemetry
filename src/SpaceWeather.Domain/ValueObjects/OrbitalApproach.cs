@@ -1,6 +1,5 @@
 namespace SpaceWeather.Domain.ValueObjects;
 
-/// <summary>A close approach of a NEO to Earth.</summary>
 public sealed record OrbitalApproach
 {
     public const double KmPerLunarDistance = 384_400d;
@@ -15,7 +14,6 @@ public sealed record OrbitalApproach
         IsPotentiallyHazardous = isPotentiallyHazardous;
     }
 
-    // EF Core materialization
     private OrbitalApproach() { }
 
     public DateTime ApproachTimeUtc { get; private init; }

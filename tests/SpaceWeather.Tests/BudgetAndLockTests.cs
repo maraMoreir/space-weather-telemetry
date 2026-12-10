@@ -73,7 +73,7 @@ public class RequestBudgetTests
         var (budget, clock) = Create(new NasaOptions { ApiKey = "key" });
         budget.Observe(0);
         Assert.Throws<NasaBudgetExceededException>(() => budget.Reserve("a"));
-        clock.Now = clock.Now.AddMinutes(31); // 11:01
+        clock.Now = clock.Now.AddMinutes(31);
         budget.Reserve("a");
     }
 }
@@ -106,7 +106,7 @@ public class OutboxSignalTests
     {
         var signal = new SpaceWeather.Infrastructure.Messaging.OutboxSignal();
         signal.Notify();
-        signal.Notify(); // coalesced
+        signal.Notify();
         var started = System.Diagnostics.Stopwatch.StartNew();
         await signal.WaitAsync(TimeSpan.FromSeconds(30), CancellationToken.None);
         Assert.True(started.Elapsed < TimeSpan.FromSeconds(5));

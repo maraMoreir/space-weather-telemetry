@@ -1,6 +1,5 @@
 namespace SpaceWeather.Infrastructure.Persistence;
 
-/// <summary>Raw NASA payload, stored once per distinct content hash (audit + reprocessing).</summary>
 public sealed class RawSnapshot
 {
     public Guid Id { get; init; } = Guid.CreateVersion7();
@@ -11,7 +10,6 @@ public sealed class RawSnapshot
     public DateTime FetchedAtUtc { get; init; } = DateTime.UtcNow;
 }
 
-/// <summary>Ingestion progress per source (e.g. "DONKI/CME", "NeoWs/feed").</summary>
 public sealed class IngestionCheckpoint
 {
     public required string Source { get; init; }
@@ -33,7 +31,6 @@ public sealed class IngestionCheckpoint
         LastError = null;
     }
 
-    /// <summary>Cycle intentionally not executed (e.g. request budget exhausted): not counted as a failure.</summary>
     public void MarkSkipped(string reason)
     {
         LastAttemptAtUtc = DateTime.UtcNow;
@@ -48,7 +45,6 @@ public sealed class IngestionCheckpoint
     }
 }
 
-/// <summary>Transactional outbox row, written in the same SaveChanges as the state change.</summary>
 public sealed class OutboxMessage
 {
     public Guid Id { get; init; }

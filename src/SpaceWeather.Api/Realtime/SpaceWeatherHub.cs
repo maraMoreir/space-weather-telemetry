@@ -4,7 +4,6 @@ using SpaceWeather.Application.Contracts;
 
 namespace SpaceWeather.Api.Realtime;
 
-/// <summary>Strongly-typed client contract: what the server pushes.</summary>
 public interface ISpaceWeatherClient
 {
     Task OnNewAlert(AlertDto alert);
@@ -20,9 +19,6 @@ public static class HubGroups
     public static readonly IReadOnlySet<string> Known = (HashSet<string>)[with(StringComparer.Ordinal), AllTelemetry, CriticalAlerts];
 }
 
-/// <summary>
-/// Clients join "all-telemetry" automatically; "critical-alerts" is opt-in (e.g. a pager/wallboard that only wants Critical).
-/// </summary>
 public sealed class SpaceWeatherHub : Hub<ISpaceWeatherClient>
 {
     public const string Path = "/hubs/space-weather";

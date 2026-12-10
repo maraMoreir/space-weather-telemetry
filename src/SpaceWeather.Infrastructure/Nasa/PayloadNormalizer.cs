@@ -5,10 +5,6 @@ using System.Text.Json.Nodes;
 
 namespace SpaceWeather.Infrastructure.Nasa;
 
-/// <summary>
-/// Canonical JSON (recursively sorted keys, compact) + SHA-256, so the same logical payload always yields the same hash
-/// regardless of property order or whitespace. Used for idempotent de-duplication.
-/// </summary>
 public static class PayloadNormalizer
 {
     public static (string NormalizedJson, string Hash) Normalize(JsonElement element)

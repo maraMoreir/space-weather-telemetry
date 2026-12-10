@@ -7,7 +7,6 @@ using SpaceWeather.Infrastructure.Options;
 
 namespace SpaceWeather.Infrastructure.Ingestion;
 
-/// <summary>Runs an ingestion cycle immediately (after a startup delay) and then on a fixed interval.</summary>
 public abstract class PeriodicIngestionWorker(IServiceScopeFactory scopes, IDistributedLock distributedLock, ILogger logger) : BackgroundService
 {
     protected abstract bool Enabled { get; }
@@ -30,7 +29,6 @@ public abstract class PeriodicIngestionWorker(IServiceScopeFactory scopes, IDist
         {
             try
             {
-                // Only one instance in the cluster ingests a given source at a time.
                 await using var handle = await distributedLock.TryAcquireAsync($"ingestion:{Name}", stoppingToken);
                 if (handle is not null)
                 {
@@ -40,7 +38,6 @@ public abstract class PeriodicIngestionWorker(IServiceScopeFactory scopes, IDist
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
-                // Never let one bad cycle kill the worker; checkpoints record the failure.
                 logger.LogError(ex, "{Worker} cycle failed", Name);
             }
         } while (await timer.WaitForNextTickAsync(stoppingToken));

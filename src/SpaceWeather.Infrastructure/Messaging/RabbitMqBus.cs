@@ -13,7 +13,6 @@ using SpaceWeather.Infrastructure.Persistence;
 
 namespace SpaceWeather.Infrastructure.Messaging;
 
-/// <summary>Shared lazily-created RabbitMQ connection.</summary>
 public sealed class RabbitMqConnection(IOptions<MessagingOptions> options) : IAsyncDisposable
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -45,7 +44,6 @@ public sealed class RabbitMqConnection(IOptions<MessagingOptions> options) : IAs
     }
 }
 
-/// <summary>Publishes integration events to a fanout exchange (persistent messages, publisher confirms).</summary>
 public sealed class RabbitMqBus(RabbitMqConnection connection) : IIntegrationEventBus
 {
     public async Task PublishAsync(IntegrationEvent integrationEvent, CancellationToken ct)
@@ -68,10 +66,6 @@ public sealed class RabbitMqBus(RabbitMqConnection connection) : IIntegrationEve
     }
 }
 
-/// <summary>
-/// Each API instance binds its own exclusive queue to the fanout exchange, so every instance pushes every event
-/// to its own SignalR connections (scale-out friendly).
-/// </summary>
 public sealed class RabbitMqConsumer(RabbitMqConnection connection, IServiceScopeFactory scopes, ILogger<RabbitMqConsumer> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)

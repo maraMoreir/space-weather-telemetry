@@ -7,7 +7,6 @@ using SpaceWeather.Application.Contracts;
 
 namespace SpaceWeather.Infrastructure.Messaging;
 
-/// <summary>Default transport: bounded in-memory channel + internal consumer (single instance deployments).</summary>
 public sealed class InProcessBus : IIntegrationEventBus
 {
     private readonly Channel<SpaceWeatherIntegrationEvent> _channel =

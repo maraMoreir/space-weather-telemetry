@@ -19,7 +19,6 @@ using SpaceWeather.Infrastructure.Persistence;
 
 namespace SpaceWeather.Tests;
 
-/// <summary>Runs the real API pipeline (auth, policies, CORS) against SQLite, with locally signed test JWTs.</summary>
 public sealed class ApiFactory : WebApplicationFactory<Program>
 {
     public const string Issuer = "https://idp.test/realms/space-weather";
@@ -50,14 +49,13 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
             services.RemoveAll<Microsoft.EntityFrameworkCore.Infrastructure.IDbContextOptionsConfiguration<SpaceWeatherDbContext>>();
             services.RemoveAll<SpaceWeatherDbContext>();
             services.AddDbContext<SpaceWeatherDbContext>(o => o.UseSqlite(_connection));
-            // These tests cover HTTP security only; the outbox relay would share the single in-memory SQLite connection.
             var relay = services.Single(d => d.ImplementationType == typeof(SpaceWeather.Infrastructure.Messaging.OutboxDispatcher));
             services.Remove(relay);
 
             services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, o =>
             {
                 o.Authority = null;
-                o.Configuration = new OpenIdConnectConfiguration { Issuer = Issuer }; // no metadata download
+                o.Configuration = new OpenIdConnectConfiguration { Issuer = Issuer };
                 o.TokenValidationParameters.ValidIssuer = Issuer;
                 o.TokenValidationParameters.ValidAudience = Audience;
                 o.TokenValidationParameters.IssuerSigningKey = Key;
@@ -245,12 +243,10 @@ public sealed class ProtectedReadTests(ProtectedReadFactory fixture) : IClassFix
             Headers = { Authorization = new("Bearer", ApiFactory.Token("visitante", ["viewer"])) },
         })).StatusCode);
 
-        // SignalR passes the token in the query string; accepted only on /hubs.
         var hubToken = ApiFactory.Token("visitante", ["viewer"]);
         Assert.Equal(HttpStatusCode.OK, (await anonymous.PostAsync($"/hubs/space-weather/negotiate?negotiateVersion=1&access_token={hubToken}", null)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync($"/api/v1/alerts?access_token={hubToken}")).StatusCode);
 
-        // client-config stays public so the dashboard can start the login.
         Assert.Equal(HttpStatusCode.OK, (await anonymous.GetAsync("/api/v1/client-config")).StatusCode);
     }
 }

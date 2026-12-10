@@ -18,7 +18,6 @@ public interface IHasDomainEvents
     void ClearDomainEvents();
 }
 
-/// <summary>Base for aggregate roots: identity + domain event buffer.</summary>
 public abstract class AggregateRoot : IHasDomainEvents
 {
     private readonly List<IDomainEvent> _domainEvents = [];

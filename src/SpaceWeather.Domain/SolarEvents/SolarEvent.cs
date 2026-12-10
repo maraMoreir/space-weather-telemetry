@@ -12,11 +12,6 @@ public enum SolarEventKind
     FLR,
 }
 
-/// <summary>
-/// Aggregate root for DONKI solar events. Each concrete kind (CME/GST/FLR) is a subtype stored in one table (TPH).
-/// Identity for idempotency is (Kind, ExternalId); content changes are detected by <see cref="PayloadHash"/>.
-/// C# 15 <c>closed</c>: only this assembly can derive from it, so switches over the subtypes are checked for exhaustiveness.
-/// </summary>
 public closed class SolarEvent : AggregateRoot
 {
     protected SolarEvent() { }
@@ -62,7 +57,6 @@ public closed class SolarEvent : AggregateRoot
         LastUpdatedAtUtc = DateTime.UtcNow;
     }
 
-    /// <summary>Applies a rule-engine assessment, raising domain events only on severity transitions.</summary>
     public void ApplyAssessment(RiskAssessment assessment)
     {
         RiskFactors = [.. assessment.Factors];

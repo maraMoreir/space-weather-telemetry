@@ -13,7 +13,6 @@ public sealed record SolarEventFilter(SolarEventKind? Type, RiskLevel? MinRisk, 
 public sealed record NeoFilter(RiskLevel? MinRisk, bool? HazardousOnly, double? MaxLunarDistance, DateTime? From, DateTime? To, int Page, int PageSize);
 public sealed record AlertFilter(RiskLevel? MinLevel, bool? Acknowledged, AlertCategory? Category, DateTime? From, DateTime? To, int Page, int PageSize);
 
-/// <summary>Read side for the Minimal APIs (no tracking).</summary>
 public sealed class SpaceWeatherQueries(SpaceWeatherDbContext db, TimeProvider clock)
 {
     public async Task<TelemetryOverviewDto> GetOverviewAsync(CancellationToken ct)

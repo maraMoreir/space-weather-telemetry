@@ -12,7 +12,6 @@ using SpaceWeather.Infrastructure.Persistence;
 
 namespace SpaceWeather.Infrastructure.Messaging;
 
-/// <summary>Relays committed outbox rows to the bus (at-least-once). Consumers must tolerate duplicates (events carry Id).</summary>
 public sealed class OutboxDispatcher(
     IServiceScopeFactory scopes,
     IIntegrationEventBus bus,
@@ -36,7 +35,6 @@ public sealed class OutboxDispatcher(
                 logger.LogError(ex, "Outbox dispatch cycle failed");
             }
 
-            // Wake up as soon as new rows are saved, or after PollInterval as a safety net.
             await signal.WaitAsync(_opt.PollInterval, stoppingToken);
         }
     }
@@ -46,8 +44,6 @@ public sealed class OutboxDispatcher(
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<SpaceWeatherDbContext>();
 
-        // Claim a batch. On PostgreSQL rows are locked with FOR UPDATE SKIP LOCKED inside a transaction, so several
-        // API instances can relay concurrently without publishing the same message twice.
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var batch = db.Database.IsNpgsql()
             ? await db.OutboxMessages

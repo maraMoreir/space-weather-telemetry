@@ -1,24 +1,29 @@
-// Space Weather Telemetry — real-time dashboard.
-// Initial state comes from the REST API once; afterwards only SignalR deltas are applied (no polling, never calls NASA directly).
-
-// When the dashboard is served from a CDN/other domain, <meta name="swt-api-base"> points to the API (CORS must allow this origin).
 const API_BASE = (document.querySelector('meta[name="swt-api-base"]')?.content || "").replace(/\/$/, "");
 const API = `${API_BASE}/api/v1`;
 const HUB = `${API_BASE}/hubs/space-weather`;
 const LEVELS = ["Low", "Moderate", "High", "Critical"];
 const SVGNS = "http://www.w3.org/2000/svg";
+const RISK_PT = { Low: "Baixo", Moderate: "Moderado", High: "Alto", Critical: "Crítico" };
+const CATEGORY_PT = {
+  SolarFlare: "Flare solar",
+  CoronalMassEjection: "Ejeção de massa coronal",
+  GeomagneticStorm: "Tempestade geomagnética",
+  CompositeSpaceWeather: "Condição composta",
+  NearEarthObject: "Asteroide próximo",
+};
+const riskPt = (level) => RISK_PT[level] ?? level;
+const categoryPt = (c) => CATEGORY_PT[c] ?? c;
 
 const state = {
   condition: null,
   counts: { openAlerts: 0, openCriticalAlerts: 0, solarEventsLast7Days: 0, hazardousNeosUpcoming: 0 },
-  solar: new Map(), // id -> SolarEventDto
-  neos: new Map(),  // id -> NeoDto
-  alerts: [],       // newest first
+  solar: new Map(),
+  neos: new Map(),
+  alerts: [],
   checkpoints: [],
   highlightNeo: null,
 };
 
-// ---------- utils ----------
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const sev = (level) => Math.max(0, LEVELS.indexOf(level));
@@ -43,7 +48,6 @@ const svg = (tag, attrs = {}, parent) => {
   parent?.appendChild(el);
   return el;
 };
-// ---------- auth (OIDC Authorization Code + PKCE via oidc-client-ts; tokens kept in sessionStorage) ----------
 const auth = { manager: null, user: null };
 const accessToken = () => (auth.user && !auth.user.expired ? auth.user.access_token : "");
 const authHeaders = () => (accessToken() ? { Authorization: `Bearer ${accessToken()}` } : {});
@@ -103,7 +107,6 @@ async function getJson(url) {
   return r.json();
 }
 
-// ---------- initial load / resync ----------
 async function loadSnapshot() {
   const since = new Date(Date.now() - 30 * 864e5).toISOString();
   const neoFrom = new Date(Date.now() - 864e5).toISOString();
@@ -122,7 +125,6 @@ async function loadSnapshot() {
   renderAll();
 }
 
-// ---------- rendering ----------
 function renderAll() {
   renderThreat();
   renderKp();
@@ -138,10 +140,10 @@ function renderThreat() {
   const panel = $("threat-panel");
   const level = c?.level ?? "Low";
   panel.dataset.risk = level;
-  $("threat-level").textContent = level;
+  $("threat-level").textContent = riskPt(level);
   [...$("threat-bar").children].forEach((s, i) => s.classList.toggle("on", i <= sev(level)));
   $("threat-factors").innerHTML = (c?.factors ?? ["Aguardando primeiro ciclo de ingestão"])
-    .map((f) => `<li class="${f.startsWith("RULE") ? "rule" : ""}">${esc(f)}</li>`).join("");
+    .map((f) => `<li class="${f.startsWith("REGRA") ? "rule" : ""}">${esc(f)}</li>`).join("");
   $("c-open").textContent = state.counts.openAlerts;
   $("c-crit").textContent = state.counts.openCriticalAlerts;
   $("c-solar").textContent = state.counts.solarEventsLast7Days;
@@ -177,7 +179,7 @@ function renderKp() {
   svg("circle", { cx, cy, r: 5, fill: "var(--amber)" }, g);
   const gs = kp >= 9 ? 5 : kp >= 8 ? 4 : kp >= 7 ? 3 : kp >= 6 ? 2 : kp >= 5 ? 1 : 0;
   svg("text", { x: cx, y: cy - 30, "text-anchor": "middle", "font-size": 28, fill: "var(--text)", "font-family": "var(--mono)" }, g).textContent = kp.toFixed(2);
-  svg("text", { x: cx, y: cy - 12, "text-anchor": "middle", "font-size": 10, fill: gs ? "var(--high)" : "var(--muted)", "letter-spacing": ".2em", "font-family": "var(--mono)" }, g).textContent = gs ? `G${gs} STORM` : "QUIET";
+  svg("text", { x: cx, y: cy - 12, "text-anchor": "middle", "font-size": 10, fill: gs ? "var(--high)" : "var(--muted)", "letter-spacing": ".2em", "font-family": "var(--mono)" }, g).textContent = gs ? `TEMPESTADE G${gs}` : "CALMO";
   $("kp-meta").textContent = latest ? `${latest.externalId} · ${ago(latest.startTimeUtc)} atrás` : "sem tempestade registrada";
 }
 
@@ -227,20 +229,17 @@ function renderCmes() {
   $("cme-list").innerHTML = cmes.length
     ? cmes.map((c) => `
       <li class="cme" data-risk="${esc(c.risk)}">
-        <div class="row"><span>${esc(c.externalId)}</span><span class="pill">${esc(c.risk)}</span></div>
+        <div class="row"><span>${esc(c.externalId)}</span><span class="pill">${esc(riskPt(c.risk))}</span></div>
         <div class="speed"><i style="width:${Math.min(100, ((c.speedKmS ?? 0) / 2500) * 100)}%"></i></div>
         <div class="row">
-          <span>${c.speedKmS ? `${Math.round(c.speedKmS)} km/s` : "vel. n/d"}${c.predictedKp ? ` · Kp prev ${c.predictedKp}` : ""}</span>
+          <span>${c.speedKmS ? `${Math.round(c.speedKmS)} km/s` : "vel. n/d"}${c.predictedKp ? ` · Kp previsto ${c.predictedKp}` : ""}</span>
           ${c.isEarthDirected ? `<span class="earth">⊕ TERRA</span>` : `<span class="t">não direcionada</span>`}
         </div>
-        ${c.estimatedShockArrivalUtc ? `<div class="row"><span class="eta">choque ETA ${fmtTime(c.estimatedShockArrivalUtc)}</span><span class="eta">${tminus(c.estimatedShockArrivalUtc)}</span></div>` : ""}
+        ${c.estimatedShockArrivalUtc ? `<div class="row"><span class="eta">chegada do choque ${fmtTime(c.estimatedShockArrivalUtc)}</span><span class="eta">${tminus(c.estimatedShockArrivalUtc)}</span></div>` : ""}
       </li>`).join("")
     : `<li class="empty">nenhuma CME na janela</li>`;
 }
 
-// ---------- NEO proximity chart ----------
-// Horizontal "proximity ruler": Earth on the left, distance grows to the right on a log scale with plain-language
-// reference marks (satellites, Moon). Dot colour = risk, dot size = asteroid size, dashed ring = PHA.
 const KM_PER_LD = 384400;
 const fmtInt = (n) => Math.round(n).toLocaleString("pt-BR");
 const fmtKm = (km) => (km >= 1e6 ? `${(km / 1e6).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} mi km` : `${fmtInt(km / 1000)} mil km`);
@@ -252,8 +251,6 @@ const whenText = (iso) => {
   return h < 24 ? `em ${Math.max(1, Math.round(h))} h` : `em ${(h / 24).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} dias`;
 };
 const moonCompare = (ld) => (ld < 1 ? `${fmtInt(ld * 100)}% da distância da Lua` : `${ld.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}× a distância da Lua`);
-const RISK_PT = { Low: "Baixo", Moderate: "Moderado", High: "Alto", Critical: "Crítico" };
-
 function upcomingNeos() {
   return [...state.neos.values()]
     .filter((n) => new Date(n.approachTimeUtc) > Date.now() - 864e5)
@@ -267,17 +264,14 @@ function renderNeos() {
   const MIN_LD = 0.02, MAX_LD = 80;
   const x = (ld) => L + (Math.log10(Math.min(Math.max(ld, MIN_LD), MAX_LD) / MIN_LD) / Math.log10(MAX_LD / MIN_LD)) * (W - L - Rpad);
 
-  // "closer than the Moon" zone
   svg("rect", { x: L, y: TOP - 8, width: x(1) - L, height: AXIS_Y - TOP + 8, fill: "rgba(255,181,71,.05)" }, g);
   svg("text", { x: (L + x(1)) / 2, y: TOP - 12, "text-anchor": "middle", fill: "var(--amber)", "font-size": 10, "font-family": "var(--mono)", "letter-spacing": ".12em" }, g).textContent = "MAIS PERTO QUE A LUA";
   svg("text", { x: (x(1) + W - Rpad) / 2, y: TOP - 12, "text-anchor": "middle", fill: "var(--muted)", "font-size": 10, "font-family": "var(--mono)", "letter-spacing": ".12em" }, g).textContent = "MAIS LONGE QUE A LUA";
 
-  // Earth
   svg("circle", { cx: 30, cy: AXIS_Y - 70, r: 16, fill: "#1f6fff", style: "filter:drop-shadow(0 0 10px #4de2ff)" }, g);
   svg("path", { d: "M18 118 q8 -6 14 0 t12 2", stroke: "#5dffa0", "stroke-width": 3, fill: "none", opacity: .7 }, g);
   svg("text", { x: 30, y: AXIS_Y - 42, "text-anchor": "middle", fill: "var(--text)", "font-size": 11, "font-family": "var(--mono)" }, g).textContent = "TERRA";
 
-  // axis + reference marks in plain language
   svg("line", { x1: L, y1: AXIS_Y, x2: W - Rpad, y2: AXIS_Y, stroke: "rgba(77,226,255,.35)" }, g);
   const refs = [
     [0.094, "satélites GPS/TV", "36 mil km", "var(--muted)"],
@@ -300,7 +294,6 @@ function renderNeos() {
     return;
   }
 
-  // place dots in lanes so nearby ones don't overlap
   const lanes = [AXIS_Y - 22, AXIS_Y - 52, AXIS_Y - 82, AXIS_Y - 112, AXIS_Y - 142];
   const lastX = lanes.map(() => -Infinity);
   const tip = $("neo-tip");
@@ -308,7 +301,6 @@ function renderNeos() {
     const cx = x(n.missDistanceLunar);
     const r = 3 + Math.min(7, Math.log10(1 + (n.estimatedDiameterMaxMeters ?? 10)) * 2);
     const labelled = sev(n.risk) >= 1 || n.missDistanceLunar < 1;
-    // lastX holds the right edge (dot + label) already used in each lane
     let lane = lastX.findIndex((edge) => cx - r - 4 > edge);
     if (lane < 0) lane = lastX.indexOf(Math.min(...lastX));
     lastX[lane] = cx + r + (labelled ? 10 + n.name.replace(/[()]/g, "").length * 6.4 : 4);
@@ -331,7 +323,7 @@ function renderNeos() {
         Velocidade: ${esc(n.relativeVelocityKmS.toLocaleString("pt-BR", { maximumFractionDigits: 1 }))} km/s (${esc(fmtInt(n.relativeVelocityKmS * 3600))} km/h)<br>
         Tamanho estimado: ${esc(fmtSize(n))} ${n.estimatedDiameterMaxMeters ? "· " + esc(sizeHint(n.estimatedDiameterMaxMeters)) : ""}<br>
         ${n.isPotentiallyHazardous ? "Classificado pela NASA como <b>potencialmente perigoso</b> (órbita e tamanho, não risco de impacto agora)<br>" : ""}
-        Risco no painel: <b>${esc(RISK_PT[n.risk] ?? n.risk)}</b>`;
+        Risco no painel: <b>${esc(riskPt(n.risk))}</b>`;
       const box = g.closest(".panel").getBoundingClientRect();
       const px = (ev.clientX ?? box.left + 40) - box.left + 14, py = (ev.clientY ?? box.top + 80) - box.top + 14;
       tip.style.left = `${Math.min(px, box.width - 330)}px`;
@@ -358,7 +350,7 @@ function renderNeoTable(neos) {
         <td>${esc(fmtInt(n.relativeVelocityKmS * 3600))} km/h</td>
         <td>${esc(fmtSize(n))}</td>
         <td>${esc(whenText(n.approachTimeUtc))}</td>
-        <td><span class="pill">${esc(RISK_PT[n.risk] ?? n.risk)}</span></td>
+        <td><span class="pill">${esc(riskPt(n.risk))}</span></td>
       </tr>`).join("")
     : `<tr><td colspan="7" class="empty">sem aproximações na janela</td></tr>`;
 }
@@ -366,12 +358,12 @@ function renderNeoTable(neos) {
 function alertHtml(a, isNew = false) {
   return `
     <li class="alert ${a.acknowledgedAtUtc ? "acked" : ""} ${isNew ? "new" : ""}" data-risk="${esc(a.level)}" data-id="${esc(a.id)}">
-      <div class="foot" style="margin:0"><span class="pill">${esc(a.level)}</span><span>${esc(a.category)}</span></div>
+      <div class="foot" style="margin:0"><span class="pill">${esc(riskPt(a.level))}</span><span>${esc(categoryPt(a.category))}</span></div>
       <div class="title">${esc(a.title)}</div>
       <div class="msg">${esc(a.message)}</div>
       <div class="foot">
         <span>${fmtTime(a.raisedAtUtc)}</span>
-        ${a.acknowledgedAtUtc ? `<span>ACK · ${esc(a.acknowledgedBy)}</span>` : `<button type="button" data-ack="${esc(a.id)}">ACK</button>`}
+        ${a.acknowledgedAtUtc ? `<span>RECONHECIDO · ${esc(a.acknowledgedBy)}</span>` : `<button type="button" data-ack="${esc(a.id)}">RECONHECER</button>`}
       </div>
     </li>`;
 }
@@ -386,7 +378,7 @@ function renderUplink() {
   $("ckpt-rows").innerHTML = state.checkpoints.map((c) => `
     <tr>
       <td>${esc(c.source)}</td>
-      <td class="${c.consecutiveFailures ? "bad" : "ok"}">${c.consecutiveFailures ? `FALHA ×${c.consecutiveFailures}` : "NOMINAL"}</td>
+      <td class="${c.consecutiveFailures ? "bad" : "ok"}">${c.consecutiveFailures ? `FALHA ×${c.consecutiveFailures}` : "OK"}</td>
       <td title="${esc(c.lastError ?? "")}">${ago(c.lastSuccessAtUtc)}</td>
       <td>${c.itemsLastRun} itens</td>
     </tr>`).join("") || `<tr><td class="empty">aguardando primeiro ciclo</td></tr>`;
@@ -403,12 +395,11 @@ function toast(alert) {
   const el = document.createElement("div");
   el.className = "toast";
   el.dataset.risk = alert.level;
-  el.innerHTML = `<div class="k">${esc(alert.level.toUpperCase())} · ${esc(alert.category)}</div><div>${esc(alert.title)}</div>`;
+  el.innerHTML = `<div class="k">${esc(riskPt(alert.level).toUpperCase())} · ${esc(categoryPt(alert.category))}</div><div>${esc(alert.title)}</div>`;
   $("toasts").appendChild(el);
   setTimeout(() => el.remove(), alert.level === "Critical" ? 12000 : 6000);
 }
 
-// ---------- real-time ----------
 const conn = new signalR.HubConnectionBuilder()
   .withUrl(HUB, { accessTokenFactory: () => accessToken(), withCredentials: false })
   .withAutomaticReconnect([0, 2000, 5000, 10000, 30000])
@@ -422,11 +413,10 @@ conn.on("OnTelemetryUpdated", (u) => {
   if (u.checkpoints?.length) state.checkpoints = u.checkpoints;
   recomputeCounts();
   $("last-delta").textContent = new Date().toISOString().slice(11, 19) + "Z";
-  log(`${esc(u.source)}: <b>+${u.created}</b> novos, <b>~${u.revised}</b> revisados · condição ${esc(u.condition.level)}`);
+  log(`${esc(u.source)}: <b>+${u.created}</b> novos, <b>~${u.revised}</b> revisados · condição ${esc(riskPt(u.condition.level))}`);
   renderThreat(); renderKp(); renderFlares(); renderCmes(); renderNeos(); renderUplink();
 });
 
-// Derived counters are recomputed locally from the deltas (alert counters are maintained by alert events).
 function recomputeCounts() {
   const weekAgo = Date.now() - 7 * 864e5;
   state.counts.solarEventsLast7Days = [...state.solar.values()].filter((e) => +new Date(e.startTimeUtc) >= weekAgo).length;
@@ -434,13 +424,13 @@ function recomputeCounts() {
 }
 
 conn.on("OnNewAlert", (a) => {
-  if (state.alerts.some((x) => x.id === a.id)) return; // at-least-once delivery: dedupe by id
+  if (state.alerts.some((x) => x.id === a.id)) return;
   state.alerts.unshift(a);
   state.counts.openAlerts++;
   if (a.level === "Critical") state.counts.openCriticalAlerts++;
   renderAlerts(a.id); renderThreat();
   toast(a);
-  log(`alerta <b>${esc(a.level)}</b>: ${esc(a.title)}`);
+  log(`alerta <b>${esc(riskPt(a.level))}</b>: ${esc(a.title)}`);
 });
 
 conn.on("OnAlertAcknowledged", (ack) => {
@@ -457,9 +447,9 @@ function setLink(s, label) {
   $("link-status").dataset.state = s;
   $("link-status").querySelector(".txt").textContent = label;
 }
-conn.onreconnecting(() => setLink("connecting", "RECONECTANDO"));
-conn.onreconnected(async () => { setLink("connected", "LINK ATIVO"); await loadSnapshot(); log("link restabelecido · estado ressincronizado"); });
-conn.onclose(() => setLink("disconnected", "SEM LINK"));
+conn.onreconnecting(() => setLink("connecting", "RECONECTANDO…"));
+conn.onreconnected(async () => { setLink("connected", "CONECTADO"); await loadSnapshot(); log("conexão restabelecida · dados ressincronizados"); });
+conn.onclose(() => setLink("disconnected", "DESCONECTADO"));
 
 $("alert-feed").addEventListener("click", async (ev) => {
   const id = ev.target?.dataset?.ack;
@@ -469,20 +459,19 @@ $("alert-feed").addEventListener("click", async (ev) => {
     const r = await fetch(`${API}/alerts/${id}/acknowledge`, { method: "POST", headers: authHeaders() });
     if (r.status === 401 || r.status === 403) {
       ev.target.disabled = false;
-      toast({ level: "High", category: "ACESSO", title: r.status === 401 ? "Entre (botão ENTRAR) com um usuário operador para reconhecer alertas." : "Seu usuário não tem o papel operator." });
+      toast({ level: "High", category: "ACESSO", title: r.status === 401 ? "Entre (botão ENTRAR) com um usuário operador para reconhecer alertas." : "Seu usuário não tem permissão de operador." });
     } else if (!r.ok) ev.target.disabled = false;
   } catch { ev.target.disabled = false; }
 });
 
 $("critical-only").addEventListener("change", async (ev) => {
   if (conn.state !== signalR.HubConnectionState.Connected) return;
-  if (ev.target.checked) { await conn.invoke("Subscribe", "critical-alerts"); await conn.invoke("Unsubscribe", "all-telemetry"); log("modo somente críticos"); }
-  else { await conn.invoke("Subscribe", "all-telemetry"); await conn.invoke("Unsubscribe", "critical-alerts"); await loadSnapshot(); log("telemetria completa"); }
+  if (ev.target.checked) { await conn.invoke("Subscribe", "critical-alerts"); await conn.invoke("Unsubscribe", "all-telemetry"); log("recebendo somente alertas críticos"); }
+  else { await conn.invoke("Subscribe", "all-telemetry"); await conn.invoke("Unsubscribe", "critical-alerts"); await loadSnapshot(); log("recebendo toda a telemetria"); }
 });
 
-// ---------- chrome ----------
 setInterval(() => { $("utc-clock").textContent = new Date().toISOString().slice(11, 19); }, 1000);
-setInterval(() => { renderUplink(); renderCmes(); }, 30000); // re-render relative times only, no network
+setInterval(() => { renderUplink(); renderCmes(); }, 30000);
 
 (function starfield() {
   const c = $("starfield"), ctx = c.getContext("2d");
@@ -505,11 +494,10 @@ setInterval(() => { renderUplink(); renderCmes(); }, 30000); // re-render relati
   requestAnimationFrame(draw);
 })();
 
-// ---------- boot ----------
 async function boot() {
   try { await initAuth(); } catch (e) { log(`login indisponível: ${esc(e.message)}`); renderAuth(); }
-  try { await loadSnapshot(); } catch (e) { log(`falha ao carregar snapshot: ${esc(e.message)}${/401|403/.test(e.message) ? " · faça login" : ""}`); }
-  try { await conn.start(); setLink("connected", "LINK ATIVO"); log("SignalR conectado · grupo all-telemetry"); }
-  catch (e) { setLink("disconnected", "SEM LINK"); log(`falha SignalR: ${esc(e.message)}`); }
+  try { await loadSnapshot(); } catch (e) { log(`falha ao carregar os dados iniciais: ${esc(e.message)}${/401|403/.test(e.message) ? " · faça login" : ""}`); }
+  try { await conn.start(); setLink("connected", "CONECTADO"); log("conectado em tempo real"); }
+  catch (e) { setLink("disconnected", "DESCONECTADO"); log(`falha na conexão em tempo real: ${esc(e.message)}`); }
 }
 boot();

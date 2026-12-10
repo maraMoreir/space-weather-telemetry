@@ -1,6 +1,3 @@
-// Builds the static dashboard for Vercel (or any CDN): copies the API's wwwroot to dist/
-// and points <meta name="swt-api-base"> at the API given in SWT_API_BASE (e.g. https://swt-api.onrender.com).
-// No secrets here: the dashboard only learns public OIDC settings from GET /api/v1/client-config.
 import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
 const apiBase = (process.env.SWT_API_BASE ?? "").trim().replace(/\/$/, "");

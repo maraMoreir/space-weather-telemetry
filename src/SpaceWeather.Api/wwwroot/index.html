@@ -3,18 +3,17 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <!-- Base URL of the API when this dashboard is hosted elsewhere (CDN/other domain). Empty = same origin. -->
   <meta name="swt-api-base" content="" />
-  <link rel="icon" href="favicon.svg?v=4" type="image/svg+xml" />
-  <link rel="icon" href="favicon-32.png?v=4" type="image/png" sizes="32x32" />
-  <link rel="alternate icon" href="favicon.ico?v=4" sizes="any" />
-  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=4" />
+  <link rel="icon" href="favicon.svg?v=5" type="image/svg+xml" />
+  <link rel="icon" href="favicon-32.png?v=5" type="image/png" sizes="32x32" />
+  <link rel="alternate icon" href="favicon.ico?v=5" sizes="any" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=5" />
   <meta name="theme-color" content="#04060c" />
-  <title>SWT // Space Weather Telemetry</title>
+  <title>SWT // Telemetria do Clima Espacial</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&family=JetBrains+Mono:wght@300;400;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=4" />
+  <link rel="stylesheet" href="styles.css?v=5" />
 </head>
 <body>
   <canvas id="starfield" aria-hidden="true"></canvas>
@@ -29,35 +28,35 @@
         <circle cx="41" cy="15" r="2" fill="var(--amber)" />
       </svg>
       <div>
-        <div class="brand-title">SPACE WEATHER TELEMETRY</div>
-        <div class="brand-sub">DONKI · NeoWs · ground segment uplink</div>
+        <div class="brand-title">TELEMETRIA DO CLIMA ESPACIAL</div>
+        <div class="brand-sub">dados da NASA (DONKI · NeoWs) em tempo real</div>
       </div>
     </div>
     <div class="top-meta">
       <div class="meta"><span class="label">UTC</span><span id="utc-clock" class="value mono">--:--:--</span></div>
-      <div class="meta"><span class="label">ÚLTIMO DELTA</span><span id="last-delta" class="value mono">—</span></div>
-      <div class="meta auth" id="auth-box" title="Login via OIDC (Authorization Code + PKCE). Operadores podem reconhecer (ACK) alertas.">
+      <div class="meta"><span class="label">ÚLTIMA ATUALIZAÇÃO</span><span id="last-delta" class="value mono">—</span></div>
+      <div class="meta auth" id="auth-box" title="Entre com sua conta. Operadores podem reconhecer alertas.">
         <span class="label">ACESSO</span>
         <span class="value mono" id="auth-user">anônimo</span>
         <button type="button" id="auth-btn" class="auth-btn" hidden>ENTRAR</button>
       </div>
-      <label class="meta toggle" title="Assinar o grupo critical-alerts (somente alertas críticos)">
+      <label class="meta toggle" title="Receber somente os alertas críticos">
         <input type="checkbox" id="critical-only" /> <span class="label">SOMENTE CRÍTICOS</span>
       </label>
-      <div class="link" id="link-status" data-state="connecting"><span class="dot"></span><span class="txt">LINK…</span></div>
+      <div class="link" id="link-status" data-state="connecting"><span class="dot"></span><span class="txt">CONECTANDO…</span></div>
     </div>
   </header>
 
   <main class="grid">
     <section class="panel threat" id="threat-panel" aria-live="polite">
-      <div class="panel-head"><span class="tag">01</span><h2>Condição composta</h2><span class="hint">motor de regras · janela 72h</span></div>
+      <div class="panel-head"><span class="tag">01</span><h2>Condição composta</h2><span class="hint">regras de risco · últimas 72h</span></div>
       <div class="threat-body">
         <div class="threat-readout">
           <div class="threat-level" id="threat-level">—</div>
           <div class="threat-bar" id="threat-bar">
             <span data-l="Low"></span><span data-l="Moderate"></span><span data-l="High"></span><span data-l="Critical"></span>
           </div>
-          <div class="threat-scale mono"><span>LOW</span><span>MOD</span><span>HIGH</span><span>CRIT</span></div>
+          <div class="threat-scale mono"><span>BAIXO</span><span>MOD</span><span>ALTO</span><span>CRÍT</span></div>
         </div>
         <ul class="factors mono" id="threat-factors"></ul>
       </div>
@@ -65,24 +64,24 @@
         <div class="counter"><span class="n mono" id="c-open">0</span><span class="label">alertas abertos</span></div>
         <div class="counter crit"><span class="n mono" id="c-crit">0</span><span class="label">críticos abertos</span></div>
         <div class="counter"><span class="n mono" id="c-solar">0</span><span class="label">eventos solares 7d</span></div>
-        <div class="counter"><span class="n mono" id="c-pha">0</span><span class="label">PHAs a caminho</span></div>
+        <div class="counter"><span class="n mono" id="c-pha">0</span><span class="label">asteroides perigosos a caminho</span></div>
       </div>
     </section>
 
     <section class="panel kp">
-      <div class="panel-head"><span class="tag">02</span><h2>Índice Kp</h2><span class="hint">GST · escala G NOAA</span></div>
+      <div class="panel-head"><span class="tag">02</span><h2>Índice Kp</h2><span class="hint">tempestades geomagnéticas · escala G da NOAA</span></div>
       <svg id="kp-gauge" viewBox="0 0 220 130" role="img" aria-label="Medidor do índice Kp"></svg>
       <div class="kp-meta mono" id="kp-meta">sem tempestade registrada</div>
     </section>
 
     <section class="panel flares">
-      <div class="panel-head"><span class="tag">03</span><h2>Fluxo de raios-X · flares</h2><span class="hint">FLR · escala log W/m²</span></div>
+      <div class="panel-head"><span class="tag">03</span><h2>Erupções solares (flares)</h2><span class="hint">intensidade de raios-X · escala log W/m²</span></div>
       <svg id="flare-chart" viewBox="0 0 520 220" preserveAspectRatio="none" role="img" aria-label="Flares por classe ao longo do tempo"></svg>
       <ul class="event-list mono" id="flare-list"></ul>
     </section>
 
     <section class="panel cmes">
-      <div class="panel-head"><span class="tag">04</span><h2>Ejeções de massa coronal</h2><span class="hint">CME · WSA-ENLIL</span></div>
+      <div class="panel-head"><span class="tag">04</span><h2>Ejeções de massa coronal</h2><span class="hint">CME · previsão WSA-ENLIL</span></div>
       <ul class="cme-list" id="cme-list"></ul>
     </section>
 
@@ -108,12 +107,12 @@
     </section>
 
     <aside class="panel alerts">
-      <div class="panel-head"><span class="tag">06</span><h2>Alertas</h2><span class="hint">SignalR · OnNewAlert</span></div>
+      <div class="panel-head"><span class="tag">06</span><h2>Alertas</h2><span class="hint">em tempo real</span></div>
       <ol class="alert-feed" id="alert-feed"></ol>
     </aside>
 
     <section class="panel uplink">
-      <div class="panel-head"><span class="tag">07</span><h2>Uplink / ingestão</h2><span class="hint">checkpoints · deltas</span></div>
+      <div class="panel-head"><span class="tag">07</span><h2>Coleta de dados</h2><span class="hint">status das fontes · atualizações</span></div>
       <table class="ckpt mono"><tbody id="ckpt-rows"></tbody></table>
       <ol class="log mono" id="delta-log"></ol>
     </section>
@@ -123,6 +122,6 @@
 
   <script src="lib/signalr.min.js"></script>
   <script src="lib/oidc-client-ts.min.js"></script>
-  <script type="module" src="app.js?v=4"></script>
+  <script type="module" src="app.js?v=5"></script>
 </body>
 </html>

@@ -3,12 +3,10 @@ using System.Text.Json;
 
 namespace SpaceWeather.Infrastructure.Nasa;
 
-/// <summary>Lenient readers for NASA payloads (fields are often null, missing or numeric strings).</summary>
 internal static class JsonRead
 {
     extension(JsonElement e)
     {
-        /// <summary>C# 15 extension indexer: <c>element["name"]</c> → the property, or null when missing/null.</summary>
         public JsonElement? this[string name] =>
             e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind != JsonValueKind.Null ? v : null;
 

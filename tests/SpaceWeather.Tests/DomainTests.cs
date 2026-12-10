@@ -118,7 +118,7 @@ public class RiskEngineTests
         SolarEvent[] events = [Flare("X2.0"), Cme(1300, earth: true), Storm(7.33)];
         var result = _engine.AssessSituation(events);
         Assert.Equal(RiskLevel.Critical, result.Level);
-        Assert.Contains(result.Factors, f => f.StartsWith("RULE: strong flare + Earth-directed CME"));
+        Assert.Contains(result.Factors, f => f.StartsWith("REGRA: flare forte + CME direcionada à Terra"));
     }
 
     [Fact]
@@ -152,7 +152,7 @@ public class AggregateEventTests
         Assert.Contains(cme.DomainEvents, e => e is CriticalSpaceWeatherDetected);
         cme.ClearDomainEvents();
 
-        cme.ApplyAssessment(_engine.Assess(cme)); // same level again
+        cme.ApplyAssessment(_engine.Assess(cme));
         Assert.Empty(cme.DomainEvents);
     }
 

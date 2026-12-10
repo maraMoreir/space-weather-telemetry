@@ -6,7 +6,6 @@ using SpaceWeather.Domain.ValueObjects;
 
 namespace SpaceWeather.Infrastructure.Nasa;
 
-/// <summary>NeoWs (Near Earth Object Web Service): feed + lookup.</summary>
 public sealed class NeoWsClient(HttpClient http, ILogger<NeoWsClient> logger) : INeoWsClient
 {
     public async Task<IReadOnlyList<NasaRecord<NearEarthObjectData>>> GetFeedAsync(DateOnly start, DateOnly end, CancellationToken ct)
@@ -28,7 +27,6 @@ public sealed class NeoWsClient(HttpClient http, ILogger<NeoWsClient> logger) : 
             try
             {
                 if (Map(neo) is not { } data) continue;
-                // Keep the closest approach if the same object shows up on several days.
                 if (byId.TryGetValue(data.NeoReferenceId, out var existing) &&
                     existing.Data.Approach.MissDistanceKm <= data.Approach.MissDistanceKm) continue;
                 var (json, hash) = PayloadNormalizer.Normalize(neo);

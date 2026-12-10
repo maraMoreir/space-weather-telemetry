@@ -7,11 +7,6 @@ namespace SpaceWeather.Infrastructure.Nasa;
 
 public sealed class NasaBudgetExceededException(string message) : Exception(message);
 
-/// <summary>
-/// Client-side quota guard for api.nasa.gov. DEMO_KEY allows ~30 req/h and ~50 req/day per IP; personal keys ~1000 req/h.
-/// Requests beyond the budget are refused locally (never sent) so the key is not locked out. The budget also honours
-/// X-RateLimit-Remaining: 0 by pausing until the next hour.
-/// </summary>
 public sealed class NasaRequestBudget(IOptionsMonitor<NasaOptions> options, TimeProvider clock, SpaceWeatherTelemetry telemetry, ILogger<NasaRequestBudget> logger)
 {
     private readonly Lock _gate = new();

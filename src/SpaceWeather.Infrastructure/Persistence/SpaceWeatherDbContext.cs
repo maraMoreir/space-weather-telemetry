@@ -26,7 +26,6 @@ public sealed class SpaceWeatherDbContext(DbContextOptions<SpaceWeatherDbContext
     public DbSet<IngestionCheckpoint> Checkpoints => Set<IngestionCheckpoint>();
     public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
 
-    /// <summary>Queue an integration event in the outbox (committed with the next SaveChanges).</summary>
     public void Enqueue(IntegrationEvent integrationEvent) =>
         OutboxMessages.Add(new OutboxMessage
         {
@@ -36,7 +35,6 @@ public sealed class SpaceWeatherDbContext(DbContextOptions<SpaceWeatherDbContext
             OccurredAtUtc = integrationEvent.OccurredAtUtc,
         });
 
-    /// <summary>Current ingestion checkpoints (tracked + persisted) as DTOs, for real-time deltas.</summary>
     public IReadOnlyList<CheckpointDto> CheckpointSnapshot()
     {
         Checkpoints.Load();
@@ -44,16 +42,11 @@ public sealed class SpaceWeatherDbContext(DbContextOptions<SpaceWeatherDbContext
             c.LastSuccessAtUtc, c.LastAttemptAtUtc, c.ConsecutiveFailures, c.ItemsLastRun, c.LastError))];
     }
 
-    /// <summary>
-    /// Unit of work: dispatches domain events (which may create alerts, which raise more events) and writes
-    /// the resulting integration events to the outbox, then commits everything in one transaction.
-    /// </summary>
     public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
         DispatchDomainEvents();
         var hasOutboxWork = ChangeTracker.Entries<OutboxMessage>().Any(e => e.State == EntityState.Added);
         var written = await base.SaveChangesAsync(cancellationToken);
-        // Inside an explicit transaction the rows are not visible yet; the dispatcher's poll picks them up after commit.
         if (hasOutboxWork && Database.CurrentTransaction is null) outboxSignal?.Notify();
         return written;
     }
@@ -188,7 +181,6 @@ public sealed class SpaceWeatherDbContext(DbContextOptions<SpaceWeatherDbContext
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
-        // Persist every DateTime as UTC and read it back as UTC.
         configurationBuilder.Properties<DateTime>().HaveConversion<UtcDateTimeConverter>();
         configurationBuilder.Properties<DateTime?>().HaveConversion<NullableUtcDateTimeConverter>();
     }

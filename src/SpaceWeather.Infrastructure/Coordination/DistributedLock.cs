@@ -4,14 +4,11 @@ using Npgsql;
 
 namespace SpaceWeather.Infrastructure.Coordination;
 
-/// <summary>Cluster-wide mutual exclusion so only one API instance runs a given ingestion cycle.</summary>
 public interface IDistributedLock
 {
-    /// <returns>A handle to dispose when done, or null if another instance holds the lock.</returns>
     Task<IAsyncDisposable?> TryAcquireAsync(string name, CancellationToken ct);
 }
 
-/// <summary>PostgreSQL session-level advisory lock held on a dedicated connection for the duration of the cycle.</summary>
 public sealed class PostgresAdvisoryLock(IConfiguration config, ILogger<PostgresAdvisoryLock> logger) : IDistributedLock
 {
     public async Task<IAsyncDisposable?> TryAcquireAsync(string name, CancellationToken ct)
@@ -27,7 +24,6 @@ public sealed class PostgresAdvisoryLock(IConfiguration config, ILogger<Postgres
         return null;
     }
 
-    /// <summary>Stable 64-bit key (FNV-1a) derived from the lock name.</summary>
     internal static long KeyFor(string name)
     {
         var hash = 14695981039346656037UL;
@@ -47,13 +43,12 @@ public sealed class PostgresAdvisoryLock(IConfiguration config, ILogger<Postgres
             }
             finally
             {
-                await connection.DisposeAsync(); // closing the session also releases the lock
+                await connection.DisposeAsync();
             }
         }
     }
 }
 
-/// <summary>Single-process fallback (tests / single instance).</summary>
 public sealed class InProcessLock : IDistributedLock
 {
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> _locks = new();
