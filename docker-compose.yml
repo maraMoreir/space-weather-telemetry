@@ -42,7 +42,7 @@ services:
       POSTGRES_USER: spaceweather
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-spaceweather}
       POSTGRES_DB: spaceweather
-    ports: ["5432:5432"]
+    ports: ["5433:5432"]
     volumes: ["pgdata:/var/lib/postgresql/data"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U spaceweather"]
