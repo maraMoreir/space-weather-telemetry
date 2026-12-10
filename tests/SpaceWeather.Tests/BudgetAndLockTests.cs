@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using SpaceWeather.Infrastructure.Coordination;
@@ -118,5 +119,45 @@ public class OutboxSignalTests
         var started = System.Diagnostics.Stopwatch.StartNew();
         await signal.WaitAsync(TimeSpan.FromMilliseconds(150), CancellationToken.None);
         Assert.True(started.Elapsed >= TimeSpan.FromMilliseconds(100));
+    }
+}
+
+public class PostgresConnectionTests
+{
+    private static Microsoft.Extensions.Configuration.IConfiguration Config(params (string Key, string Value)[] values) =>
+        new Microsoft.Extensions.Configuration.ConfigurationBuilder()
+            .AddInMemoryCollection(values.Select(v => new KeyValuePair<string, string?>(v.Key, v.Value)))
+            .Build();
+
+    [Fact]
+    public void Neon_style_url_is_converted_to_npgsql_format()
+    {
+        var cs = SpaceWeather.Infrastructure.Persistence.PostgresConnection.FromUrl(
+            "postgresql://neondb_owner:p%40ss@ep-cool-1234.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require");
+        var b = new Npgsql.NpgsqlConnectionStringBuilder(cs);
+        Assert.Equal("ep-cool-1234.us-east-2.aws.neon.tech", b.Host);
+        Assert.Equal(5432, b.Port);
+        Assert.Equal("neondb", b.Database);
+        Assert.Equal("neondb_owner", b.Username);
+        Assert.Equal("p@ss", b.Password);
+        Assert.Equal(Npgsql.SslMode.Require, b.SslMode);
+        Assert.Equal(Npgsql.ChannelBinding.Require, b.ChannelBinding);
+    }
+
+    [Fact]
+    public void Unpooled_url_wins_over_pooled_url_and_appsettings()
+    {
+        var cs = SpaceWeather.Infrastructure.Persistence.PostgresConnection.Resolve(Config(
+            ("ConnectionStrings:SpaceWeather", "Host=localhost;Database=local"),
+            ("DATABASE_URL", "postgresql://u:p@ep-x-pooler.neon.tech/db"),
+            ("DATABASE_URL_UNPOOLED", "postgresql://u:p@ep-x.neon.tech/db")));
+        Assert.Equal("ep-x.neon.tech", new Npgsql.NpgsqlConnectionStringBuilder(cs).Host);
+    }
+
+    [Fact]
+    public void Falls_back_to_connection_string_when_no_url_is_set()
+    {
+        var cs = SpaceWeather.Infrastructure.Persistence.PostgresConnection.Resolve(Config(("ConnectionStrings:SpaceWeather", "Host=localhost;Database=local")));
+        Assert.Equal("Host=localhost;Database=local", cs);
     }
 }

@@ -9,3 +9,7 @@ obj/
 TestResults/
 appsettings.*.local.json
 dist/
+.env
+.env.*
+.neon/
+node_modules/

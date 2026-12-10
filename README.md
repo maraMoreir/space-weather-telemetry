@@ -121,7 +121,7 @@ dotnet test   # testes usam SQLite em memória, não precisam de Docker
 | `SpaceWeather.Application` | DTOs, eventos de integração (union C# 15 `SpaceWeatherIntegrationEvent`), portas (`IDonkiClient`, `INeoWsClient`, `IIntegrationEventBus`, `IRealtimeNotifier`), `AlertPolicy` |
 | `SpaceWeather.Infrastructure` | Clientes NASA + anti-corrupção + orçamento de cota, EF Core/PostgreSQL + migrations, ingestão idempotente, outbox, InProcess/RabbitMQ, lock distribuído, workers, métricas |
 | `SpaceWeather.Api` | Minimal APIs, `SpaceWeatherHub`, autenticação JWT/OIDC e CORS, OpenTelemetry, painel em `wwwroot` (login OIDC + PKCE) |
-| `tests/SpaceWeather.Tests` | 74 testes (VOs, regras, eventos, normalização/hash, janelas, mapeamento NASA, orçamento de cota, locks, ingestão idempotente, autenticação/autorização e CORS da API) |
+| `tests/SpaceWeather.Tests` | 77 testes (VOs, regras, eventos, normalização/hash, janelas, mapeamento NASA, orçamento de cota, locks, ingestão idempotente, autenticação/autorização e CORS da API) |
 
 ## Ingestão
 
@@ -230,6 +230,10 @@ Nenhum segredo vai para o git: o `render.yaml` marca as variáveis sensíveis co
 2. Em **Connect**, desligue *Connection pooling* (a ingestão usa advisory lock, que precisa de uma sessão direta) e copie os dados.
 3. Monte a connection string no formato do Npgsql (o formato `postgresql://` não serve aqui):
    `Host=ep-xxxx.us-east-1.aws.neon.tech;Database=neondb;Username=neondb_owner;Password=...;SSL Mode=Require;Connection Idle Lifetime=60`
+
+Também dá para usar a URL do Neon direto: a API aceita `DATABASE_URL_UNPOOLED` ou `DATABASE_URL` no formato
+`postgresql://usuario:senha@host/banco?sslmode=require` (é o que o `neon deploy` grava no `.env.local`) e converte para o Npgsql,
+preferindo a URL sem pooler. Essas variáveis têm prioridade sobre `ConnectionStrings__SpaceWeather`.
 
 As migrations rodam sozinhas no primeiro start da API.
 

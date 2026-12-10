@@ -36,8 +36,7 @@ public static class DependencyInjection
         services.AddSingleton(config.GetSection("RiskPolicy").Get<RiskPolicy>() ?? RiskPolicy.Default);
         services.AddSingleton<SpaceWeatherRiskEngine>();
 
-        var connectionString = config.GetConnectionString("SpaceWeather")
-            ?? throw new InvalidOperationException("ConnectionStrings:SpaceWeather (PostgreSQL) is not configured.");
+        var connectionString = PostgresConnection.Resolve(config);
         services.AddDbContext<SpaceWeatherDbContext>(o =>
             o.UseNpgsql(connectionString));
         services.AddSingleton<IDistributedLock, PostgresAdvisoryLock>();

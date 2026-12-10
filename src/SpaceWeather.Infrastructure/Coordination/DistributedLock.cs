@@ -16,7 +16,7 @@ public sealed class PostgresAdvisoryLock(IConfiguration config, ILogger<Postgres
 {
     public async Task<IAsyncDisposable?> TryAcquireAsync(string name, CancellationToken ct)
     {
-        var connection = new NpgsqlConnection(config.GetConnectionString("SpaceWeather"));
+        var connection = new NpgsqlConnection(SpaceWeather.Infrastructure.Persistence.PostgresConnection.Resolve(config));
         await connection.OpenAsync(ct);
         await using var cmd = new NpgsqlCommand("SELECT pg_try_advisory_lock(@key)", connection);
         cmd.Parameters.AddWithValue("key", KeyFor(name));
