@@ -39,6 +39,22 @@ como exemplo de sala de controle, entusiastas de astronomia e auroras, e como pr
 Um serviço .NET consulta a NASA periodicamente (DONKI e NeoWs), guarda tudo em banco, aplica as regras de risco e envia ao painel
 **apenas o que mudou**, via SignalR. O navegador nunca chama a NASA diretamente e não fica perguntando por atualizações.
 
+## Telas
+
+Capturas do painel rodando localmente com o simulador da NASA (`tools/nasa-stub`), que gera dados fictícios de um evento crítico.
+
+**Painel completo:** condição composta, índice Kp, flares, CMEs, asteroides, alertas e status da coleta.
+
+![Painel completo](docs/screenshots/painel.png)
+
+**Asteroides passando perto da Terra:** cada ponto é um asteroide; quanto mais à esquerda, mais perto. Ao passar o mouse aparecem os detalhes.
+
+![Régua de proximidade dos asteroides](docs/screenshots/proximidade-asteroides.png)
+
+**Alertas em tempo real:** chegam pelo SignalR; um usuário com papel de operador pode reconhecê-los.
+
+![Feed de alertas](docs/screenshots/alertas.png)
+
 ## Visão técnica
 
 Monitoramento de clima espacial e objetos próximos à Terra em **ASP.NET Core 11 / C# 15**.
@@ -307,7 +323,8 @@ Esse endpoint não toca no banco, então o Neon continua podendo "dormir" entre 
 - **Migrations**: EF Core 11 aplica as migrations no startup com lock de migração no banco (ou desative com `Database:MigrateOnStartup=false`
   e rode `dotnet ef database update` / bundle no pipeline).
 - **Outbox**: cada instância reivindica lotes com `SELECT ... FOR UPDATE SKIP LOCKED` dentro de uma transação, então a mesma mensagem não é publicada duas vezes.
-- **Ingestão**: cada ciclo pega um *advisory lock* do PostgreSQL (`pg_try_advisory_lock`); se outra instância já estiver ingerindo a mesma fonte, o ciclo é pulado.
+  Se a publicação falhar, a mensagem ganha uma tentativa por ciclo (no máximo `Outbox:MaxAttempts`), em vez de gastar todas de uma vez.
+- **Ingestão**: cada ciclo pega um *advisory lock* do PostgreSQL (`pg_try_advisory_lock`); se outra instância já estiver ingerindo a mesma fonte, o ciclo é pulado. As chaves do lock são fixas (`ingestion:donki`, `ingestion:neows`).
 - **Tempo real**: use `Messaging:Transport=RabbitMq`; cada instância tem a sua fila exclusiva na exchange fanout e repassa os eventos para os próprios clientes SignalR.
 
 ## Recursos do .NET 11 / C# 15 usados
