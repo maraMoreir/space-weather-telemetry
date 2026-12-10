@@ -10,7 +10,7 @@ public static class PostgresConnection
         var url = NonEmpty(config["DATABASE_URL_UNPOOLED"]) ?? NonEmpty(config["DATABASE_URL"]);
         if (url is not null) return FromUrl(url);
 
-        return NonEmpty(config.GetConnectionString("SpaceWeather"))
+        return (NonEmpty(config.GetConnectionString("SpaceWeather")) is { } cs ? FromUrl(cs) : null)
             ?? throw new InvalidOperationException(
                 "PostgreSQL is not configured: set DATABASE_URL (postgresql://...) or ConnectionStrings:SpaceWeather.");
     }

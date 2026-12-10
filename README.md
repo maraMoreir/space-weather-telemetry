@@ -121,7 +121,7 @@ dotnet test   # testes usam SQLite em memória, não precisam de Docker
 | `SpaceWeather.Application` | DTOs, eventos de integração (union C# 15 `SpaceWeatherIntegrationEvent`), portas (`IDonkiClient`, `INeoWsClient`, `IIntegrationEventBus`, `IRealtimeNotifier`), `AlertPolicy` |
 | `SpaceWeather.Infrastructure` | Clientes NASA + anti-corrupção + orçamento de cota, EF Core/PostgreSQL + migrations, ingestão idempotente, outbox, InProcess/RabbitMQ, lock distribuído, workers, métricas |
 | `SpaceWeather.Api` | Minimal APIs, `SpaceWeatherHub`, autenticação JWT/OIDC e CORS, OpenTelemetry, painel em `wwwroot` (login OIDC + PKCE) |
-| `tests/SpaceWeather.Tests` | 77 testes (VOs, regras, eventos, normalização/hash, janelas, mapeamento NASA, orçamento de cota, locks, ingestão idempotente, autenticação/autorização e CORS da API) |
+| `tests/SpaceWeather.Tests` | 78 testes (VOs, regras, eventos, normalização/hash, janelas, mapeamento NASA, orçamento de cota, locks, ingestão idempotente, autenticação/autorização e CORS da API) |
 
 ## Ingestão
 
@@ -267,12 +267,15 @@ As migrations rodam sozinhas no primeiro start da API.
 
    | Variável | Valor |
    |---|---|
-   | `ConnectionStrings__SpaceWeather` | a connection string do Neon (passo 1) |
+   | `ConnectionStrings__SpaceWeather` | a URL **sem pooler** do Neon (`postgresql://...`, o `DATABASE_URL_UNPOOLED`) ou a connection string do passo 1 |
    | `Nasa__ApiKey` | sua chave pessoal de [api.nasa.gov](https://api.nasa.gov) (a DEMO_KEY esgota em poucas horas) |
    | `Authentication__Schemes__Bearer__Authority` | `https://seu-tenant.us.auth0.com/` (com a barra final) |
    | `Security__Dashboard__Authority` | o mesmo valor acima |
    | `Security__Dashboard__ClientId` | o Client ID da SPA do Auth0 |
    | `Cors__AllowedOrigins__0` | a URL do painel na Vercel, sem barra final |
+
+   Enquanto o Auth0 e a Vercel não existem, deixe as quatro últimas em branco: a API sobe com leitura pública e sem login, e você
+   preenche depois em *Environment* (o Render faz um novo deploy sozinho).
 
 3. Depois do deploy, confira `https://swt-api.onrender.com/health` (banco incluído) e `/api/v1/telemetry/overview`.
 

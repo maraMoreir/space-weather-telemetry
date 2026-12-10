@@ -155,6 +155,14 @@ public class PostgresConnectionTests
     }
 
     [Fact]
+    public void Connection_string_setting_may_hold_a_url()
+    {
+        var cs = SpaceWeather.Infrastructure.Persistence.PostgresConnection.Resolve(Config(
+            ("ConnectionStrings:SpaceWeather", "postgresql://u:p@ep-x.neon.tech/neondb?sslmode=require")));
+        Assert.Equal("ep-x.neon.tech", new Npgsql.NpgsqlConnectionStringBuilder(cs).Host);
+    }
+
+    [Fact]
     public void Falls_back_to_connection_string_when_no_url_is_set()
     {
         var cs = SpaceWeather.Infrastructure.Persistence.PostgresConnection.Resolve(Config(("ConnectionStrings:SpaceWeather", "Host=localhost;Database=local")));

@@ -113,8 +113,9 @@ public static class SecurityExtensions
         var cors = config.GetSection(CorsSettings.Section).Get<CorsSettings>() ?? new CorsSettings();
         services.AddCors(o => o.AddPolicy(CorsSettings.PolicyName, p =>
         {
-            if (cors.AllowedOrigins.Length == 0) return;
-            p.WithOrigins(cors.AllowedOrigins)
+            var origins = cors.AllowedOrigins.Where(o => !string.IsNullOrWhiteSpace(o)).Select(o => o.Trim().TrimEnd('/')).ToArray();
+            if (origins.Length == 0) return;
+            p.WithOrigins(origins)
              .WithMethods("GET", "POST")
              .WithHeaders("Authorization", "Content-Type", "X-Requested-With", "X-SignalR-User-Agent")
              .SetPreflightMaxAge(TimeSpan.FromSeconds(cors.PreflightMaxAgeSeconds));
