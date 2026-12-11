@@ -681,26 +681,83 @@ setInterval(() => { renderIngestionStatus(); renderCmes(); }, 30000);
   requestAnimationFrame(draw);
 })();
 
+const STARTUP = { noticeDelayMs: 1500, timeoutMs: 90_000, retryDelayMs: 3000 };
+const startup = { startedAt: Date.now(), ready: false, noticeTimer: 0, elapsedTimer: 0, deadlineTimer: 0 };
+
+const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+const isAuthError = (error) => /401|403/.test(error?.message ?? "");
+const startupElapsedMs = () => Date.now() - startup.startedAt;
+
+function renderWakeupElapsed() {
+  byId("wakeup-elapsed").textContent = `aguardando há ${Math.round(startupElapsedMs() / 1000)} s`;
+}
+
+function showWakeupNotice() {
+  if (startup.ready) return;
+  byId("wakeup").hidden = false;
+  renderWakeupElapsed();
+  startup.elapsedTimer = setInterval(renderWakeupElapsed, 1000);
+}
+
+function hideWakeupNotice() {
+  startup.ready = true;
+  clearTimeout(startup.noticeTimer);
+  clearTimeout(startup.deadlineTimer);
+  clearInterval(startup.elapsedTimer);
+  byId("wakeup").hidden = true;
+}
+
+function showWakeupFailure() {
+  if (startup.ready) return;
+  clearInterval(startup.elapsedTimer);
+  const wakeup = byId("wakeup");
+  wakeup.hidden = false;
+  wakeup.dataset.state = "failed";
+  byId("wakeup-title").textContent = "O SERVIDOR NÃO RESPONDEU";
+  byId("wakeup-text").textContent =
+    "Já passou mais de um minuto e meio sem resposta. O servidor gratuito pode estar demorando mais que o normal para acordar. Espere alguns instantes e tente novamente.";
+  byId("wakeup-elapsed").textContent = "";
+  byId("wakeup-retry").hidden = false;
+}
+
+byId("wakeup-retry").addEventListener("click", () => location.reload());
+
+async function retryUntilDeadline(task) {
+  for (;;) {
+    try {
+      return await task();
+    } catch (error) {
+      if (isAuthError(error) || startupElapsedMs() + STARTUP.retryDelayMs >= STARTUP.timeoutMs) throw error;
+      await wait(STARTUP.retryDelayMs);
+    }
+  }
+}
+
 async function boot() {
+  startup.noticeTimer = setTimeout(showWakeupNotice, STARTUP.noticeDelayMs);
+  startup.deadlineTimer = setTimeout(showWakeupFailure, STARTUP.timeoutMs);
   try {
-    await initAuth();
+    await retryUntilDeadline(initAuth);
   } catch (error) {
     appendActivityLog(`login indisponível: ${escapeHtml(error.message)}`);
     renderAuth();
   }
   try {
-    await loadSnapshot();
+    await retryUntilDeadline(loadSnapshot);
   } catch (error) {
-    const loginHint = /401|403/.test(error.message) ? " · faça login" : "";
+    const loginHint = isAuthError(error) ? " · faça login" : "";
     appendActivityLog(`falha ao carregar os dados iniciais: ${escapeHtml(error.message)}${loginHint}`);
+    if (isAuthError(error)) hideWakeupNotice();
   }
   try {
-    await hubConnection.start();
+    await retryUntilDeadline(() => hubConnection.start());
     setLinkStatus("connected", "CONECTADO");
     appendActivityLog("conectado em tempo real");
+    hideWakeupNotice();
   } catch (error) {
     setLinkStatus("disconnected", "DESCONECTADO");
     appendActivityLog(`falha na conexão em tempo real: ${escapeHtml(error.message)}`);
+    showWakeupFailure();
   }
 }
 

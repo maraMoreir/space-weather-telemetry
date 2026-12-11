@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&family=JetBrains+Mono:wght@300;400;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=6" />
+  <link rel="stylesheet" href="styles.css?v=7" />
 </head>
 <body>
   <canvas id="starfield" aria-hidden="true"></canvas>
@@ -120,8 +120,20 @@
 
   <div class="toasts" id="toasts" aria-live="assertive"></div>
 
+  <div class="wakeup" id="wakeup" role="status" aria-live="polite" hidden>
+    <div class="wakeup-card">
+      <div class="wakeup-orbit" aria-hidden="true"><span></span></div>
+      <div class="wakeup-title" id="wakeup-title">INICIANDO O SERVIDOR…</div>
+      <p class="wakeup-text" id="wakeup-text">Este painel roda em um servidor gratuito, que entra em modo de espera quando fica um tempo sem visitas.
+        Na primeira visita ele pode levar alguns segundos (às vezes até um minuto) para acordar.
+        A página carrega sozinha assim que a conexão ficar pronta.</p>
+      <div class="wakeup-elapsed mono" id="wakeup-elapsed"></div>
+      <button type="button" class="auth-btn wakeup-retry" id="wakeup-retry" hidden>TENTAR NOVAMENTE</button>
+    </div>
+  </div>
+
   <script src="lib/signalr.min.js"></script>
   <script src="lib/oidc-client-ts.min.js"></script>
-  <script type="module" src="app.js?v=6"></script>
+  <script type="module" src="app.js?v=7"></script>
 </body>
 </html>
