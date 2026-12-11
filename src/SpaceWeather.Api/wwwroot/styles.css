@@ -176,6 +176,20 @@ body {
 
 .empty { color: var(--muted); font-family: var(--mono); font-size: 12px; padding: 8px 0; }
 
+.wakeup { position: fixed; inset: 0; z-index: 70; display: grid; place-items: center; padding: 20px; background: rgba(4,6,12,.72); backdrop-filter: blur(3px); }
+.wakeup[hidden] { display: none; }
+.wakeup-card { max-width: 440px; padding: 26px 28px; text-align: center; background: rgba(9,16,30,.95); border: 1px solid var(--panel-edge); box-shadow: 0 0 30px rgba(0,0,0,.6), 0 0 18px rgba(77,226,255,.12); animation: slidein .4s ease-out; }
+.wakeup-orbit { position: relative; width: 44px; height: 44px; margin: 0 auto 16px; border: 1px solid var(--panel-edge); border-radius: 50%; animation: spin 1.6s linear infinite; }
+.wakeup-orbit span { position: absolute; top: -4px; left: 50%; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 10px var(--amber); }
+.wakeup-title { font-weight: 600; letter-spacing: .16em; color: var(--cyan); }
+.wakeup-text { margin: 12px 0 10px; font-size: 14px; line-height: 1.5; color: var(--text); }
+.wakeup-elapsed { font-size: 11px; letter-spacing: .12em; color: var(--muted); }
+.wakeup-retry { margin-top: 14px; }
+.wakeup[data-state="failed"] .wakeup-title { color: var(--critical); }
+.wakeup[data-state="failed"] .wakeup-orbit { animation: none; border-color: var(--critical); }
+.wakeup[data-state="failed"] .wakeup-orbit span { background: var(--critical); box-shadow: 0 0 10px var(--critical); }
+@media (prefers-reduced-motion: reduce) { .wakeup-orbit { animation: none; } }
+
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes blink { 50% { opacity: .2; } }
 @keyframes pulse { 50% { opacity: .45; } }
