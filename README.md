@@ -338,20 +338,23 @@ As migrations rodam sozinhas no primeiro start da API.
    Enquanto o Auth0 e a Vercel não existem, deixe as quatro últimas em branco: a API sobe com leitura pública e sem login, e você
    preenche depois em *Environment* (o Render faz um novo deploy sozinho).
 
-3. Depois do deploy, confira `https://swt-api.onrender.com/health` (banco incluído) e `/api/v1/telemetry/overview`.
+3. Depois do deploy, confira `https://swt-api-qo6i.onrender.com/health` (banco incluído) e `/api/v1/telemetry/overview`.
 
 ### 4. Painel (Vercel)
 
 1. Em [vercel.com](https://vercel.com), **Add New → Project** e importe este repositório. O `vercel.json` já define build e pasta de saída.
-2. Em *Environment Variables*, crie `SWT_API_BASE=https://swt-api.onrender.com` (a URL do Render).
+2. Em *Environment Variables*, crie `SWT_API_BASE=https://swt-api-qo6i.onrender.com` (a URL do Render).
 3. Faça o deploy. O script `deploy/vercel/build.mjs` copia `src/SpaceWeather.Api/wwwroot` para `dist/` e grava essa URL na meta `swt-api-base`.
 
 Se a URL da Vercel mudar, atualize `Cors__AllowedOrigins__0` no Render e as URLs da SPA no Auth0.
 
 ### 5. Manter a API acordada (UptimeRobot)
 
-Crie um monitor HTTP em [uptimerobot.com](https://uptimerobot.com) para `https://swt-api.onrender.com/health/live` a cada 5 minutos.
+Crie um monitor HTTP em [uptimerobot.com](https://uptimerobot.com) para `https://swt-api-qo6i.onrender.com/health/live` a cada 5 minutos.
 Esse endpoint não toca no banco, então o Neon continua podendo "dormir" entre os ciclos de ingestão.
+
+Sem esse monitor, quem abrir o painel depois de 15 min sem acesso vê primeiro a tela de carregamento do próprio Render ("Service waking up"), que não dá para personalizar.
+Com o ping a cada 5 min a API não dorme, essa tela deixa de aparecer, e o aviso do painel ("servidor gratuito…") só aparece se o Render reiniciar o serviço.
 
 ### Limites do plano grátis e como o projeto se adapta
 
